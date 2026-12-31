@@ -1,0 +1,5 @@
+# V42 – normal jump
+- Imports the three CC0 KinemIQ/Quaternius jump clips from https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0 (animation-only GLBs). Retargeted to existing 34-joint Veer using actual donor anatomical joint directions and the matching source bind skeleton. Veer mesh, sword, arena and enemy remain unchanged.
+- Replaces old running jump with takeoff, short air arc and knee bend landing; peak rise 1.35 world units (old non-vault rise at least 4.30), 0.75 seconds airborne, 1.23 seconds including preparation and recovery. Existing vault, combo, charge, bow and V41 Ground Pound motion remain intact.
+- A sword tap during grounded landing recovery transitions to normal sword, while early and late airborne taps preserve jump's current trajectory into the V41 ground pound.
+- Actual browser game tests at 30/60 FPS: height 1.34976, no visible sustained foot penetration, normal landing returns idle; early/late close-range aerial attacks hit once, long-range misses; no APK or GitHub changes made.

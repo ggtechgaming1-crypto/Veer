@@ -1,0 +1,31 @@
+{
+  "www/assets/enemy.glb": {
+    "size": 15324248,
+    "sha256": "b5175162bd910eaa3201722c55280a386678d1278200b1362649a960f03a633f",
+    "parts": [
+      "asset-parts/enemy.glb.part00",
+      "asset-parts/enemy.glb.part01"
+    ]
+  },
+  "www/assets/veer.glb": {
+    "size": 21172556,
+    "sha256": "dd6e4049a4862963c5b66b96a0f79c941a9229eb0179cbdb6618d96e12123b51",
+    "parts": [
+      "asset-parts/veer.glb.part00",
+      "asset-parts/veer.glb.part01",
+      "asset-parts/veer.glb.part02"
+    ]
+  },
+  "www/assets/village.glb": {
+    "size": 55302592,
+    "sha256": "8e5d3719a193002e1389876dfa89a07bad60f91c210faa76033506b655abccce",
+    "parts": [
+      "asset-parts/village.glb.part00",
+      "asset-parts/village.glb.part01",
+      "asset-parts/village.glb.part02",
+      "asset-parts/village.glb.part03",
+      "asset-parts/village.glb.part04",
+      "asset-parts/village.glb.part05"
+    ]
+  }
+}

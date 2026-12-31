@@ -1,0 +1,9 @@
+dist/
+*.apk
+*.p12
+*.jks
+*.keystore
+*.idsig
+www/assets/enemy.glb
+www/assets/veer.glb
+www/assets/village.glb
