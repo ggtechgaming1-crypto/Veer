@@ -14,7 +14,7 @@ class ArenaCombat {
  hitEnemy(kind,power=1){
   if(this.result)return false;if(this.mode==='practice'){this.enemyHurt=.26;this.emit('practice-hit',{kind});return true}
   if(this.state==='evade'&&this.age>.07&&this.age<.43){this.emit('enemy-dodged',{kind});return false}
-  const damage=Math.round((DAMAGE[kind]||18)*clamp(power,.4,1.4));this.enemyHP=Math.max(0,this.enemyHP-damage);this.totalDamage+=damage;this.lastDamage=damage;this.enemyHits++;this.engaged=true;this.enemyHurt=kind==='charge'||kind==='air'||kind==='slam'?.48:.28;this.posture+=kind==='charge'||kind==='air'||kind==='slam'?2:1;this.emit('enemy-hit',{kind,damage,hp:this.enemyHP});
+  const damage=Math.min(this.enemyHP,Math.round((DAMAGE[kind]||18)*clamp(power,.4,1.4)));this.enemyHP-=damage;this.totalDamage+=damage;this.lastDamage=damage;this.enemyHits++;this.engaged=true;this.enemyHurt=kind==='charge'||kind==='air'||kind==='slam'?.48:.28;this.posture+=kind==='charge'||kind==='air'||kind==='slam'?2:1;this.emit('enemy-hit',{kind,damage,hp:this.enemyHP});
   if(!this.enemyHP){this.result='victory';this.transition('defeated');this.emit('victory');return true}
   // Heavy hits interrupt preparation; two lighter hits create a brief counter window.
   if((this.state==='windup'&&this.age<this.windupDuration()-.18&&(kind==='charge'||kind==='air'||kind==='slam'||this.posture>=2))||this.posture>=3){this.posture=0;this.transition('hurt');this.cooldown=.75}
@@ -35,7 +35,7 @@ class ArenaCombat {
   dt=clamp(dt,0,.1);this.time+=dt;this.enemyHurt=Math.max(0,this.enemyHurt-dt);this.heroHurt=Math.max(0,this.heroHurt-dt);this.invuln=Math.max(0,this.invuln-dt);this.cooldown=Math.max(0,this.cooldown-dt);this.evadeReady=Math.max(0,this.evadeReady-dt);this.age+=dt;
   if(this.mode==='practice'||this.result)return;
   if(input.distance>STATS.leash&&!['windup','recover','hurt'].includes(this.state)){this.engaged=false;if(this.state!=='idle')this.transition('idle');return;}
-  if(input.distance<STATS.aggro&&input.lineOpen)this.engaged=true;
+  if((input.aggroDistance??input.distance)<STATS.aggro&&input.lineOpen)this.engaged=true;
   if(!this.engaged){if(this.state!=='idle')this.transition('idle');return}
   switch(this.state){
    case 'idle':case 'approach':
