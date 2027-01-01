@@ -32,6 +32,28 @@ async function test(){
     return ()=>bone.getWorldQuaternion(world).multiply(inverse);
    };
    const head=frame(q.headBone),chest=frame(q.torso),angles=new THREE.Euler();
+   // Probe the jaw, cheek and temple on each side. Compare skinned points
+   // to the current expressive pose in head space, allowing jaw animation.
+   let body;
+   q.avatar.traverse(o=>{if(o.isSkinnedMesh&&o.skeleton===q.skeleton)body=o});
+   const pos=body.geometry.attributes.position,probes=[];
+   for(let i=0;i<pos.count;i++){
+    const x=Math.abs(pos.getX(i)),y=pos.getY(i),z=pos.getZ(i);
+    if(x<.083&&((y>1.65&&y<1.78&&x>.05&&z>.02)||(y>1.61&&y<1.65&&z>.078)))probes.push(i);
+   }
+   for(const sign of [-1,1])check(probes.some(i=>sign*pos.getX(i)>.07),'missing cheek probe');
+   const inverse=q.skeleton.boneInverses[q.skeleton.bones.indexOf(q.headBone)];
+   const frameMatrix=new THREE.Matrix4(),actual=new THREE.Vector3(),expected=new THREE.Vector3();
+   function checkFace(){
+    frameMatrix.multiplyMatrices(body.bindMatrixInverse,q.headBone.matrixWorld)
+     .multiply(inverse).multiply(body.bindMatrix);
+    for(const i of probes){
+     actual.fromBufferAttribute(pos,i);
+     expected.copy(actual).applyMatrix4(frameMatrix);
+     body.applyBoneTransform(i,actual);
+     check(actual.distanceTo(expected)<.00001,'face pulled away from head at '+i);
+    }
+   }
    let rigMs=0;
    const animate=e.update;
    e.update=(...args)=>{
@@ -48,6 +70,7 @@ async function test(){
     for(let i=0;i<n;i++){
      m.update(1/60);
      const pose=head();
+     if(i%6===0)checkFace();
      roll=Math.max(roll,Math.abs(angles.setFromQuaternion(pose,'YXZ').z));
      twist=Math.max(twist,Math.abs(angles.setFromQuaternion(chest().invert().multiply(pose),'YXZ').y));
      clips.add(q.current());

@@ -53,6 +53,22 @@ async function createVeerExpression(T,model,head){
   const j=i*3,x=rest[j]*1000,y=rest[j+1]*1000,z=rest[j+2]*1000;
   if(y<1580)continue;
   const ax=Math.abs(x),r=i<base?0:patch[(i-base)*17+16];
+  // Keep both cheeks, temples and the chin in the same rigid frame as
+  // the eye sockets. Blend below the jawline and behind the ears, away
+  // from the visible face. Use bind coordinates so UV seam copies agree.
+  const jawline=1650-40*sm(z,10,78);
+  const lock=sm(y,jawline-36,jawline)*sm(z,-42,0);
+  if(lock){
+   const start=i*4;
+   let headSlot=-1;
+   for(let k=start;k<start+4;k++){
+    if(skinIndex.array[k]===headID)headSlot=k;
+   }
+   if(headSlot>=0){
+    for(let k=start;k<start+4;k++)skinWeight.array[k]*=1-lock;
+    skinWeight.array[headSlot]+=lock;
+   }
+  }
   if(i<base&&hairMask[i]){
    const side=sm(ax,72,125),back=sm(-z,42,135),curl=sm(y,1770,1810)*(1-sm(y,1820,1860))*sm(-x,42,90);
    const w=Math.max(side*.85,back*(1-sm(y,1700,1830)),curl,sm(y,1830,1900)*.22);
@@ -60,15 +76,6 @@ async function createVeerExpression(T,model,head){
    continue;
   }
   if(z<20)continue;
-  // Remove neck influence at the small moving openings, feather to the
-  // original weights outside the cheeks and under the chin.
-  const lock=(1-sm(ax,59,80))*sm(z,73,84)*sm(y,1620,1653)*(1-sm(y,1754,1770));
-  if(lock){
-   for(let a=0;a<4;a++){
-    const k=i*4+a;
-    skinWeight.array[k]=skinWeight.array[k]*(1-lock)+(skinIndex.array[k]===headID?lock:0);
-   }
-  }
   if((r===1||r===-1||r===2)&&y>1720&&y<1766){
    const lo=sample(rim[0],x,1),hi=sample(rim[1],x,1),h=hi-lo;
    if(h<.02)continue;
