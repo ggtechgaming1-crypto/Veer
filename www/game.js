@@ -293,48 +293,10 @@ function makeTraversalClip(){
  return new T.AnimationClip('Traversal_Leap',duration,tracks);
 }
 const traverseClip=makeTraversalClip();
-// V42: KinemIQ/Quaternius CC0 takeoff, airborne and landing, retargeted
-// onto the unchanged Veer rig. Collision height is separate from animation.
-const JUMP_LIFT=.14,JUMP_FLIGHT=.92,JUMP_RISE=2.05;
-const JUMP_LAND=JUMP_LIFT+JUMP_FLIGHT,JUMP_DURATION=JUMP_LAND+.38;
+const jumps=createVeerJumps(T,skeleton,clips.get('Idle'),hipParentRest);
+const {lift:JUMP_LIFT,land:JUMP_LAND,duration:JUMP_DURATION,running:runningJumpClip}=jumps;
+const JUMP_RISE=3.075;
 const jumpDistance={walk:5.8,jog:8.8,sprint:11.2};
-const jumpDonors=await Promise.all(['Jump_take_off','Jump_in_the_air','Jump_landing'].map(async name=>(await fetch('assets/'+name+'-v42.json')).json()));
-function makeRunningJumpClip(){
- const times=[];for(let t=0;t<JUMP_DURATION;t+=1/60)times.push(t);times.push(JUMP_DURATION);
- const roots=jumpDonors.map(d=>new T.VectorKeyframeTrack('jump.root',d.times,d.root.flat()).createInterpolant());
- const base=Array.from(roots[0].evaluate(0));
- // Skip the donor's initial pose reset. Push off before the knees tuck,
- // open out on descent, then give the landing bend time to absorb impact.
- function sample(t){
-  const f=(t-JUMP_LIFT)/JUMP_FLIGHT;
-  if(f<=0)return [0,T.MathUtils.lerp(.07,.12,t/JUMP_LIFT),0,0,0];
-  if(f<=.6){
-   const tuck=.12+f*.86,air=Math.max(0,f-.24)*1.5;
-   return [0,tuck,1,air,T.MathUtils.smoothstep(f,.24,.6)];
-  }
-  if(f<=1)return [1,(f-.24)*1.5,2,0,T.MathUtils.smoothstep(f,.64,1)];
-  const recovery=(t-JUMP_LAND)/(JUMP_DURATION-JUMP_LAND);
-  const landing=recovery<.25?recovery*.72:T.MathUtils.lerp(.18,.95,(recovery-.25)/.75);
-  return [2,landing,2,0,0];
- }
- const tracks=[];
- for(const bone of skeleton.bones){
-  const qs=jumpDonors.map(d=>{const q=d.quaternions[bone.name]||d.quaternions[bone.name.replace('mixamorig','mixamorig:')];if(!q)throw Error('Missing jump joint '+bone.name);return new T.QuaternionKeyframeTrack(bone.name+'.quaternion',d.times,q.flat()).createInterpolant()});
-  tracks.push(new T.QuaternionKeyframeTrack(bone.name+'.quaternion',times,times.flatMap(t=>{const [i,x,j,y,w]=sample(t);const q=new T.Quaternion().fromArray(qs[i].evaluate(x));if(w>0)q.slerp(new T.Quaternion().fromArray(qs[j].evaluate(y)),w);return q.toArray()})));
-  tracks.push(new T.VectorKeyframeTrack(bone.name+'.position',times,times.flatMap(t=>{
-   if(bone!==hipBone)return bone.position.toArray();
-   const [i,x,j,y,w]=sample(t);
-   const v=new T.Vector3().fromArray(roots[i].evaluate(x));
-   if(w>0)v.lerp(new T.Vector3().fromArray(roots[j].evaluate(y)),w);
-   // Lower the hips into the supporting leg before pushing off.
-   const load=T.MathUtils.smoothstep(t,0,JUMP_LIFT*.65);
-   const release=T.MathUtils.smoothstep(t,JUMP_LIFT*.65,JUMP_LIFT+.06);
-   return [base[0],v.y-.1*load*(1-release),base[2]]
-  })));
-  tracks.push(new T.VectorKeyframeTrack(bone.name+'.scale',times,times.flatMap(()=>bone.scale.toArray())));
- }return new T.AnimationClip('Running_Jump',JUMP_DURATION,tracks)
-}
-const runningJumpClip=makeRunningJumpClip();
 // V41: full donor ground-pound attack; normal jump remains unchanged.
 const airPound=await(await fetch('assets/imported-ground-pound-v41.json')).json();
 const AIR_SOURCE_LAND=1/3,AIR_SLAM_LAND=.60,AIR_SLAM_DURATION=AIR_SLAM_LAND+airPound.duration-AIR_SOURCE_LAND;
@@ -446,7 +408,7 @@ const dodgeMoves=new Map(dodgeNames.map(name=>{
 }));
 const actions=new Map([...clips].map(([name,c])=>[name,mixer.clipAction(abdomenBendRuntime(name==='Running'?jogRuntime:name==='RunFast'?sprintRuntime:c))]));
 for(const [name,d] of dodgeMoves)actions.set(name,mixer.clipAction(d.clip));
-actions.set('Balanced_Sword_Combo',mixer.clipAction(abdomenBendRuntime(comboRuntime)));actions.set('Ground_Sword_Combo',mixer.clipAction(groundComboRuntime));actions.set('Bow_Front_DrawHold',mixer.clipAction(abdomenBendRuntime(frontBowClip)));actions.set('Traversal_Leap',mixer.clipAction(abdomenBendRuntime(traverseClip)));actions.set('Running_Jump',mixer.clipAction(runningJumpClip));actions.set('Air_Sword_Slam',mixer.clipAction(airSlamClip));actions.set('Sword_Charge_Hold',mixer.clipAction(chargeHoldClip));actions.set('Sword_Charge_Release',mixer.clipAction(chargeReleaseClip));actions.set('Vault_Reach_Leap',mixer.clipAction(abdomenBendRuntime(vaultClip)));
+actions.set('Balanced_Sword_Combo',mixer.clipAction(abdomenBendRuntime(comboRuntime)));actions.set('Ground_Sword_Combo',mixer.clipAction(groundComboRuntime));actions.set('Bow_Front_DrawHold',mixer.clipAction(abdomenBendRuntime(frontBowClip)));actions.set('Traversal_Leap',mixer.clipAction(abdomenBendRuntime(traverseClip)));for(const clip of [jumps.standing,jumps.running])actions.set(clip.name,mixer.clipAction(clip));actions.set('Air_Sword_Slam',mixer.clipAction(airSlamClip));actions.set('Sword_Charge_Hold',mixer.clipAction(chargeHoldClip));actions.set('Sword_Charge_Release',mixer.clipAction(chargeReleaseClip));actions.set('Vault_Reach_Leap',mixer.clipAction(abdomenBendRuntime(vaultClip)));
 
 // Snapshot rendered bone transforms BEFORE retiring the previous action.
 // Interpolate that single frozen pose into a single running clip; no stale action can contribute frames.
@@ -532,7 +494,7 @@ function releaseSwordCharge(){
 }
 function beginSword(){
  if(arena.result)return;
- if(combat.phase==='jump'&&combat.traversal){if(combat.traversal.age<JUMP_LAND){beginAirSlam();return}walkPos.copy(combat.traversal.end);combat.traversal=null;changePhase('idle')}
+ if(combat.phase==='jump'&&combat.traversal){if(combat.traversal.age<JUMP_LAND){beginAirSlam();return}combat.traversal=null;changePhase('idle')}
  if(combat.phase==='combo'){combat.comboTaps=Math.min(4,combat.comboTaps+1);return}if(combat.phase!=='idle')return;
  const link=comboLink;comboLink=null;
  changePhase('combo');combat.comboStage=link?.stage||1;combat.comboTaps=combat.comboStage;combat.comboWait=0;combat.comboT=swordStageEnds[combat.comboStage-2]||0;combat.comboDt=0;combat.comboFreeze=0;combat.comboImpact=false;combat.comboFlourish=0;
@@ -896,10 +858,11 @@ function beginTraverse(vault=null){
  const duration=vault?1.39:JUMP_DURATION;
  const enemyHeight=enemyLookPoint.y-fy(enemyLookPoint.x,enemyLookPoint.z);
  // Head of Veer at the airborne authored pose is approximately 3.0 units high.
+ const moving=!vault&&start.distanceToSquared(end)>.04;
  const jumpRise=vault?Math.max(2.15,enemyHeight+0.25-2.90):JUMP_RISE;
  combat.traversal={start,end,fromFace:face,deltaFace:angleDelta(endFace,face),duration,jumpRise,age:0,vault,clearanceOffset:0,handError:null};
  if(vault){combat.vaults++;changePhase('vault')}else{combat.jumps++;changePhase('jump')}
- const clip=vault?vaultClip:runningJumpClip;const a=startSinglePose(clip.name,true,vault ? .13 : .08);a.setEffectiveTimeScale(clip.duration/duration);
+ const clip=vault?vaultClip:moving?jumps.running:jumps.standing;const a=startSinglePose(clip.name,true,vault ? .13 : .08);a.setEffectiveTimeScale(clip.duration/duration);
  return true
 }
 function beginAirSlam(){
@@ -928,6 +891,7 @@ function advanceTraverse(dt){
   else if(a.startedRising){const remaining=T.MathUtils.clamp((airFootCurve.evaluate(airSample(Math.min(t,AIR_SLAM_LAND)))[0]-low)/Math.max(.001,high-low),0,1);walkPos.y=T.MathUtils.lerp(a.ground,a.peak,remaining)}
   else{const fall=T.MathUtils.smoothstep(t,0,AIR_SLAM_LAND);walkPos.y=T.MathUtils.lerp(a.start.y,a.ground,fall)}
   if(t>=AIR_SLAM_LAND)walkPos.copy(a.end);
+  a.lift=Math.max(0,walkPos.y-a.ground);
   if(t>=a.duration){walkPos.copy(a.end);combat.traversal=null;combat.vaultCooldown=.55;changePhase('idle');startSinglePose('Idle',false,.20)}
   return
  }
@@ -942,8 +906,19 @@ function advanceTraverse(dt){
   walkPos.y=T.MathUtils.lerp(a.start.y,a.end.y,u)+lift;
  }else{
   const flight=T.MathUtils.clamp((a.age-JUMP_LIFT)/(JUMP_LAND-JUMP_LIFT),0,1);
-  walkPos.copy(a.start).lerp(a.end,flight);
-  walkPos.y=T.MathUtils.lerp(a.start.y,a.end.y,flight)+a.jumpRise*4*flight*(1-flight)
+  // Keep forward momentum through the plant, then brake after touchdown.
+  const recovery=a.duration-JUMP_LAND;
+  const brake=Math.max(0,a.age-JUMP_LAND);
+  const travel=(a.age-brake*brake/(2*recovery))/(JUMP_LAND+recovery*.5);
+  walkPos.copy(a.start).lerp(a.end,travel);
+  a.lift=a.jumpRise*4*flight*(1-flight);
+  walkPos.y+=a.lift;
+  // Release to locomotion after the landing bend if input is still held.
+  if(brake>=.08&&headingFromInput()){
+   combat.traversal=null;combat.vaultCooldown=.55;changePhase('idle');
+   startSinglePose(speedTable[stick.stage==='idle'?speedName:stick.stage].name,false,.15);
+   return
+  }
  }
  if(u>=1){walkPos.copy(a.end);combat.traversal=null;combat.vaultCooldown=.55;changePhase('idle');startSinglePose('Idle',false,.20)}
 }
@@ -1119,7 +1094,7 @@ function moveMode(dt,elapsed=dt){let {x,z,analog:usingAnalog}=movementInput();
  let analogStrength=1,chosen=speedTable[speedName];if(usingAnalog){
   const raw=Math.hypot(x,z);if(raw<=dead){x=z=0;stick.time=0;stick.stage='idle';analogStrength=0}
   else {x/=raw;z/=raw;
-   if(isJogInput(raw)){stick.time=shot?0:stick.time+elapsed;stick.stage=stick.time+1e-8>=2?'sprint':'jog';analogStrength=1}
+   if(isJogInput(raw)){stick.time=shot?(combat.phase==='jump'?stick.time:0):stick.time+elapsed;stick.stage=stick.time+1e-8>=2?'sprint':'jog';analogStrength=1}
    else {stick.stage='walk';stick.time=0;analogStrength=T.MathUtils.clamp((raw-dead)/(jogOn-dead),.15,1)}
    chosen=speedTable[stick.stage]||speedTable.walk}
  }else{stick.time=0;stick.stage='idle'}
@@ -1137,8 +1112,10 @@ function moveMode(dt,elapsed=dt){let {x,z,analog:usingAnalog}=movementInput();
  const framingTarget=arena.mode==='duel'&&arena.engaged&&!arena.result&&combat.cameraFocus<.001?1-T.MathUtils.smoothstep(readArenaInput().distance,3.2,5.8):0;
  closeDuelFrame+=(framingTarget-closeDuelFrame)*(1-Math.exp(-elapsed*4));
  const meleeFraming=combat.cameraFocus>.001?0:closeDuelFrame;const shoulder=(.10+.38*combat.cameraFocus+.13*meleeFraming)*CHARACTER_SCALE,viewYaw=wyaw+.10+.29*combat.cameraFocus+.12*meleeFraming+comboCamera.right;
- cam.position.set(walkPos.x+Math.sin(viewYaw)*d*1.78+Math.cos(wyaw)*shoulder,walkPos.y+h*CHARACTER_SCALE-.72*T.MathUtils.smoothstep(Math.abs(comboCamera.right),.10,1.15),walkPos.z+Math.cos(viewYaw)*d*1.78-Math.sin(wyaw)*shoulder);
- const ch=fy(cam.position.x,cam.position.z);cam.position.y=Math.max(cam.position.y,ch+.55);cam.lookAt(walkPos.x+Math.cos(wyaw)*shoulder+Math.sin(comboCamera.heading)*comboCamera.forward,walkPos.y+(targetY+wpitch*pitchFactor)*CHARACTER_SCALE+comboCamera.up,walkPos.z-Math.sin(wyaw)*shoulder+Math.cos(comboCamera.heading)*comboCamera.forward);const fov=62-18*combat.cameraFocus;if(Math.abs(cam.fov-fov)>.03){cam.fov=fov;cam.updateProjectionMatrix()}updateArrow3Camera(elapsed);
+ // Let the player rise in frame while keeping nearby ground visible.
+ const followY=walkPos.y-(combat.traversal?.lift||0)*.58*pitchFactor;
+ cam.position.set(walkPos.x+Math.sin(viewYaw)*d*1.78+Math.cos(wyaw)*shoulder,followY+h*CHARACTER_SCALE-.72*T.MathUtils.smoothstep(Math.abs(comboCamera.right),.10,1.15),walkPos.z+Math.cos(viewYaw)*d*1.78-Math.sin(wyaw)*shoulder);
+ const ch=fy(cam.position.x,cam.position.z);cam.position.y=Math.max(cam.position.y,ch+.55);cam.lookAt(walkPos.x+Math.cos(wyaw)*shoulder+Math.sin(comboCamera.heading)*comboCamera.forward,followY+(targetY+wpitch*pitchFactor)*CHARACTER_SCALE+comboCamera.up,walkPos.z-Math.sin(wyaw)*shoulder+Math.cos(comboCamera.heading)*comboCamera.forward);const fov=62-18*combat.cameraFocus;if(Math.abs(cam.fov-fov)>.03){cam.fov=fov;cam.updateProjectionMatrix()}updateArrow3Camera(elapsed);
  }}
 const vaultFeet=skeleton.bones.filter(b=>/Foot$|ToeBase$/.test(b.name));
 function solveVaultHand(hand,target,weight){

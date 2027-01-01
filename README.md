@@ -1,6 +1,6 @@
 # Veer – Android action game
 
-Current source: V42. The game includes the four-hit sword combo, heavy charged slash, aerial ground pound and a higher jump with speed-based travel (walk 5.8, jog 8.8, sprint 11.2 world units on clear terrain). The original character, enemy, weapons and arena assets are preserved.
+Current source: V42. The game includes the four-hit sword combo, heavy charged slash, aerial ground pound and separate standing and running jumps with a 3.075-unit rise and speed-based travel (walk 5.8, jog 8.8, sprint 11.2 world units on clear terrain). The original character, enemy, weapons and arena assets are preserved.
 
 ## Build
 
@@ -8,7 +8,7 @@ Push or manually run **Build Veer Android APK** in GitHub Actions. The workflow 
 
 For local development, install Android SDK platform 34, Build Tools 34.0.0 and JDK 17, then run `bash scripts/build-apk.sh`. To sign an update to the original package, supply the original private keystore and password file via `VEER_KEYSTORE`, `VEER_KEY_PASSWORD_FILE` (and optionally `VEER_KEY_ALIAS`) in a private environment. Never commit signing material.
 
-Jump and sword donor animation: KinemIQ / Quaternius Universal Animation Library, CC0 1.0. Three.js licence is included in `www/THREE-LICENSE.txt`. Original supplied game assets are part of this project.
+The normal jumps use original full-body poses in `www/veer-jump.js`. Sword donor animation: KinemIQ / Quaternius Universal Animation Library, CC0 1.0. Three.js licence is included in `www/THREE-LICENSE.txt`. Original supplied game assets are part of this project.
 
 ## Large assets
 
