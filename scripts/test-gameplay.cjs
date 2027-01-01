@@ -76,7 +76,7 @@ async function test(){
     q.beginBow();
     tick(hold);
     const label=document.getElementById('bowLevel');
-    check(!label.hidden&&label.textContent.includes(hold>180?'LV 3':'LV 1'),'Bow HUD');
+    check(!label.hidden&&label.textContent.includes(hold>=120?'LV 3':hold>=60?'LV 2':'LV 1'),'Bow HUD');
     q.releaseBow();
     tick(130);
     check(label.hidden,'Bow HUD after release');

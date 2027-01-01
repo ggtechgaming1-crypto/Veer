@@ -4,7 +4,7 @@
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),TAU=Math.PI*2;
 const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 const STATS=Object.freeze({hero:100,enemy:240*50,enemyLayerHP:240,enemyLayers:50,near:3.1,aggro:6.0,leash:26,approachSpeed:2.25,evadeSpeed:3.4,windup:.82,heavyWindup:1.02,recovery:1.05,heavyRecovery:1.4,hitRange:3.4,heavyRange:3.8,hitAngle:Math.PI*.34,heavyAngle:Math.PI*.42,iframes:.72,stompPrep:.70,stompLand:1.98,stompHeight:6.0,stompWave:.62,stompRadius:9.2,stompRecovery:.75,stompDamage:22,stompHeroPush:2.15,stompHeroRecoil:.62});
-const DAMAGE=Object.freeze({slash1:18,slash2:21,slam:34,air:38,arrow:24,arrow3:120,charge:56,heavyCombo1:29,heavyCombo2:34,heavyCombo3:36,heavyCombo4:50});
+const DAMAGE=Object.freeze({slash1:18,slash2:21,slam:34,air:38,arrow:50,arrow2:100,arrow3:200,charge:56,heavyCombo1:29,heavyCombo2:34,heavyCombo3:36,heavyCombo4:50});
 class ArenaCombat {
  constructor(){this.mode='duel';this.reset()}
  reset(){this.heroHP=STATS.hero;this.enemyHP=STATS.enemy;this.state='idle';this.age=0;this.cooldown=1.35;this.invuln=0;this.heroHurt=0;this.enemyHurt=0;this.result=null;this.engaged=false;this.attackNo=0;this.enemyEvades=0;this.heroDodges=0;this.heroHits=0;this.enemyHits=0;this.lastDamage=0;this.heavy=false;this.lockYaw=0;this.evadeDir=1;this.evadeReady=0;this.lastAttackHit=false;this.lastAttackParried=false;this.time=0;this.events=[];this.totalDamage=0;this.posture=0;this.comboHits=0;this.difficulty='normal';this.stompLanded=false;this.stompChecked=false;this.stompCount=0;}

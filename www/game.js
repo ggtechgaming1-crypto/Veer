@@ -106,22 +106,125 @@ for(let i=0;i<30;i++){
 }
 const coronaTex=new T.CanvasTexture(coronaCanvas);coronaTex.colorSpace=T.SRGBColorSpace;
 const bowCorona=new T.Sprite(new T.SpriteMaterial({map:coronaTex,color:0xffaf62,transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false}));bowCorona.visible=false;scene.add(bowCorona);
-const solarCount=26,solarPositions=new Float32Array(solarCount*6),solarGeometry=new T.BufferGeometry();
+// Charge only: a genuinely three-dimensional energy orb, environment-rooted
+// curved ribbons and drifting particles. Released arrow effects remain intact.
+const bowOrbColor=new T.Color(0xffffff),bowOrbUniforms={tint:{value:bowOrbColor},time:{value:0}};
+const energyOrbVertex=`varying vec3 vN; varying vec3 vP; void main(){vN=normalize(normalMatrix*normal);vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`;
+const bowOrb=new T.Mesh(new T.SphereGeometry(1,32,20),new T.ShaderMaterial({
+ uniforms:bowOrbUniforms,toneMapped:false,transparent:true,depthWrite:false,
+ vertexShader:energyOrbVertex,
+ fragmentShader:`uniform vec3 tint; uniform float time; varying vec3 vN; varying vec3 vP;
+ void main(){vec3 n=normalize(vN),p=normalize(vP);float facing=max(0.0,n.z);
+ float a=atan(p.y,p.x),curve=p.z*10.0+sin(a*3.0+time*4.8)*0.8+sin(p.y*8.0-time*3.5)*0.55;
+ float stream=pow(0.5+0.5*sin(curve+a*2.0-time*6.0),7.0);
+ float inner=pow(facing,0.85);
+ vec3 hot=mix(tint,vec3(1.0),0.18+0.39*pow(facing,3.0));
+ vec3 col=mix(tint,hot,inner);col=mix(col,mix(vec3(1.0,0.84,0.33),vec3(1.0),1.0-smoothstep(0.25,1.65,time)),stream*0.62);
+ gl_FragColor=vec4(col,smoothstep(0.02,0.40,facing)*(0.72+0.23*inner));
+ #include <colorspace_fragment>
+ }`}));
+// Moving golden filaments outside the luminous core; never a dark solid shell.
+const bowOrbHalo=new T.Mesh(new T.SphereGeometry(1,24,16),new T.ShaderMaterial({
+ uniforms:{time:bowOrbUniforms.time,strength:{value:0}},toneMapped:false,transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+ vertexShader:energyOrbVertex,
+ fragmentShader:`uniform float time; uniform float strength; varying vec3 vN; varying vec3 vP;
+ void main(){vec3 p=normalize(vP);float facing=max(normalize(vN).z,0.0);float a=atan(p.y,p.x);
+ float trail=pow(0.5+0.5*sin(a*3.0+p.z*13.0+sin(a*2.0-time*3.8)*0.9-time*6.5),10.0);
+ float edge=smoothstep(0.03,0.18,facing)*(1.0-smoothstep(0.35,0.9,facing));
+ gl_FragColor=vec4(vec3(1.0,0.57,0.10),trail*edge*strength);
+ #include <colorspace_fragment>
+ }`}));
+bowOrb.renderOrder=4;bowOrbHalo.renderOrder=5;
+bowOrb.visible=bowOrbHalo.visible=false;scene.add(bowOrb,bowOrbHalo);
+const solarCount=8,solarSegments=14,solarParticleCount=solarCount*7;
+const solarPositions=new Float32Array(solarCount*(solarSegments+1)*6),solarColors=new Float32Array(solarPositions.length),solarUV=new Float32Array(solarCount*(solarSegments+1)*4),solarIndices=[];
+for(let i=0;i<solarCount;i++)for(let j=0;j<solarSegments;j++){const k=(i*(solarSegments+1)+j)*2;solarIndices.push(k,k+1,k+2,k+1,k+3,k+2)}
+// Feather the ribbon edges on a tiny reusable alpha texture, so the current
+// reads as a wispy particle stream rather than a flat solid strip.
+const solarRibbonCanvas=document.createElement('canvas');solarRibbonCanvas.width=8;solarRibbonCanvas.height=64;
+const solarRibbonCtx=solarRibbonCanvas.getContext('2d'),solarGradient=solarRibbonCtx.createLinearGradient(0,0,0,64);
+for(const [stop,alpha] of [[0,0],[.18,.10],[.37,.65],[.5,1],[.63,.65],[.82,.10],[1,0]])solarGradient.addColorStop(stop,'rgba(255,255,255,'+alpha+')');
+solarRibbonCtx.fillStyle=solarGradient;solarRibbonCtx.fillRect(0,0,8,64);
+const solarRibbonTex=new T.CanvasTexture(solarRibbonCanvas);
+for(let i=0;i<solarCount;i++)for(let j=0;j<=solarSegments;j++){const k=(i*(solarSegments+1)+j)*4;solarUV.set([j/solarSegments,0,j/solarSegments,1],k)}
+const solarGeometry=new T.BufferGeometry();
 solarGeometry.setAttribute('position',new T.BufferAttribute(solarPositions,3).setUsage(T.DynamicDrawUsage));
-const solarMotes=new T.LineSegments(solarGeometry,new T.LineBasicMaterial({color:0xffbe64,transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false}));solarMotes.frustumCulled=false;solarMotes.visible=false;scene.add(solarMotes);
-function hideBowSolar(){bowCorona.visible=solarMotes.visible=false}
-function updateBowSolar(age){
- const u=T.MathUtils.smoothstep(age,1.5,3),red=T.MathUtils.smoothstep(age,2.75,3.0);
- if(u<=0){hideBowSolar();return}
- bowCorona.position.copy(arrowTipGlow.position);bowCorona.scale.setScalar(arrowTipGlow.scale.x*(1+.12*u));bowCorona.material.opacity=.92*u;bowCorona.material.rotation=age*.30;
- bowCorona.material.color.setRGB(1,.76-.52*red,.31-.22*red);arrowTipGlow.material.color.lerp(new T.Color(0xff9758),red*.75);arrowTipGlow.material.opacity*=1-.13*red;bowCorona.visible=true;
- solarMotes.position.copy(arrowTipGlow.position);solarMotes.material.opacity=.75*u;solarMotes.visible=true;
- for(let i=0;i<solarCount;i++){const angle=i*2.399963,yy=1-2*(i+.5)/solarCount,rad=Math.sqrt(1-yy*yy),phase=(age*.88+i*.381966)%1,radius=(.33+1.25*(1-phase))*CHARACTER_SCALE*(.65+.35*u),len=(.09+.14*phase)*CHARACTER_SCALE;const x=Math.cos(angle)*rad,z=Math.sin(angle)*rad,k=i*6;solarPositions[k]=x*radius;solarPositions[k+1]=yy*radius;solarPositions[k+2]=z*radius;solarPositions[k+3]=x*(radius+len);solarPositions[k+4]=yy*(radius+len);solarPositions[k+5]=z*(radius+len)}
- solarGeometry.attributes.position.needsUpdate=true;
+solarGeometry.setAttribute('color',new T.BufferAttribute(solarColors,3).setUsage(T.DynamicDrawUsage));solarGeometry.setAttribute('uv',new T.BufferAttribute(solarUV,2));solarGeometry.setIndex(solarIndices);
+const solarMotes=new T.Mesh(solarGeometry,new T.MeshBasicMaterial({map:solarRibbonTex,vertexColors:true,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide,blending:T.NormalBlending,toneMapped:false}));
+solarMotes.frustumCulled=false;solarMotes.visible=false;scene.add(solarMotes);
+const solarParticlePositions=new Float32Array(solarParticleCount*3),solarParticleColors=new Float32Array(solarParticleCount*3),solarParticleGeometry=new T.BufferGeometry();
+solarParticleGeometry.setAttribute('position',new T.BufferAttribute(solarParticlePositions,3).setUsage(T.DynamicDrawUsage));solarParticleGeometry.setAttribute('color',new T.BufferAttribute(solarParticleColors,3).setUsage(T.DynamicDrawUsage));
+const solarParticles=new T.Points(solarParticleGeometry,new T.PointsMaterial({map:chargeTexture,vertexColors:true,size:.29,transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false}));
+solarParticles.frustumCulled=false;solarParticles.visible=false;scene.add(solarParticles);
+const solarSources=Array.from({length:solarCount},(_,i)=>({p:new T.Vector3(),kind:'ground',seed:i*2.399963}));
+const solarAnchor=new T.Vector3(Infinity,Infinity,Infinity),solarMat=new T.Matrix4(),solarPosition=new T.Vector3(),solarScale=new T.Vector3(),solarQuaternion=new T.Quaternion();
+const solarTarget=new T.Vector3(),solarP=new T.Vector3(),solarNext=new T.Vector3(),solarSide=new T.Vector3(),solarView=new T.Vector3(),solarColor=new T.Color();
+const soilEnergy=new T.Color(0xb99050),plantEnergy=new T.Color(0x91a96b),tipEnergy=new T.Color(0xf2b454),orbWhite=new T.Color(0xffffff),orbPale=new T.Color(0xfff0b5),orbGold=new T.Color(0xffbd43),orbRed=new T.Color(0xff793c);
+function hideBowSolar(resetAnchor=true){bowCorona.visible=solarMotes.visible=solarParticles.visible=bowOrb.visible=bowOrbHalo.visible=false;if(resetAnchor)solarAnchor.set(Infinity,Infinity,Infinity)}
+function chooseSolarSources(){
+ solarAnchor.copy(walkPos);
+ const rootY=fy(walkPos.x,walkPos.z);
+ for(let i=0;i<solarCount;i++){
+  const a=i*2*Math.PI/solarCount+.22,r=2.6+(i%3)*1.12,x=walkPos.x+Math.sin(a)*r,z=walkPos.z+Math.cos(a)*r,y=fy(x,z);
+  solarSources[i].p.set(x,(Math.abs(y-rootY)<1.3?y:rootY)+.13,z);solarSources[i].kind='ground';
+  // On steep walls and roof boundaries, select a closer unobstructed point.
+  if(Math.abs(y-rootY)>1.3){const nx=walkPos.x+Math.sin(a)*1.8,nz=walkPos.z+Math.cos(a)*1.8;solarSources[i].p.set(nx,fy(nx,nz)+.13,nz)}
+ }
+ // Actual nearby vegetation only. No simulated trees are invented in the arena.
+ const nearest=[];
+ for(const mesh of scene.children){if(!mesh.isInstancedMesh||!(/Thorn woodland|Dry grass patches/.test(mesh.name)))continue;
+  for(let i=0;i<mesh.count;i++){mesh.getMatrixAt(i,solarMat);solarMat.decompose(solarPosition,solarQuaternion,solarScale);
+   solarPosition.applyMatrix4(mesh.matrixWorld);const d=Math.hypot(solarPosition.x-walkPos.x,solarPosition.z-walkPos.z);
+   if(d>1.0&&d<12){const tree=mesh.name.startsWith('Thorn');nearest.push({d,p:solarPosition.clone().add(new T.Vector3(0,tree?Math.min(solarScale.y*.36,4.1):.35,0)),kind:tree?'tree':'grass'})}
+  }
+ }
+ nearest.sort((a,b)=>a.d-b.d);
+ for(let i=0;i<Math.min(3,nearest.length);i++){solarSources[2*i+1].p.copy(nearest[i].p);solarSources[2*i+1].kind=nearest[i].kind}
 }
+function solarPath(source,tip,t,age,out){
+ const a=source.seed,dx=tip.x-source.p.x,dz=tip.z-source.p.z,len=Math.max(.1,Math.hypot(dx,dz));
+ const wave=Math.sin(Math.PI*t),sweep=wave*(.52*Math.sin(a+age*1.8+t*5.4)+.34*Math.sin(a*1.7-t*8));
+ out.lerpVectors(source.p,tip,t);out.x+=-dz/len*sweep;out.z+=dx/len*sweep;
+ out.y+=wave*(.38+.31*Math.sin(t*5+a+age*1.2)+.21*(source.kind==='ground'));
+ return out;
+}
+function updateBowSolar(age,orbReady=true){
+ const charge=T.MathUtils.smoothstep(age,0,BOW3_HOLD),u=(.10+.90*charge)*T.MathUtils.smoothstep(age,0,.14),red=T.MathUtils.smoothstep(age,BOW3_HOLD,BOW3_HOLD+.24);
+ const radius=.065+.49*charge,tip=arrowTipGlow.position;
+ leftHand.getWorldPosition(solarTarget);if(orbReady)solarTarget.lerp(tip,T.MathUtils.smoothstep(age,.32,.50));
+ bowOrb.position.copy(tip);bowOrbHalo.position.copy(tip);bowOrb.scale.setScalar(radius);bowOrbHalo.scale.setScalar(radius*1.23);
+ bowOrbColor.copy(orbWhite).lerp(orbPale,T.MathUtils.smoothstep(age,0,.9)).lerp(orbGold,T.MathUtils.smoothstep(age,.70,BOW3_HOLD)).lerp(orbRed,red*.34);bowOrbUniforms.time.value=age;
+ bowOrbHalo.material.uniforms.strength.value=.11+.43*charge;bowOrb.visible=bowOrbHalo.visible=orbReady;
+ // Charge-only glow and moving filaments; leave release trail unchanged.
+ bowCorona.visible=false;arrowTipGlow.material.opacity=.035+.065*charge;arrowTipGlow.scale.setScalar(radius*2.8);
+ if(u<=0){solarMotes.visible=solarParticles.visible=false;return}
+ if(!Number.isFinite(solarAnchor.x)||solarAnchor.distanceToSquared(walkPos)>1.96)chooseSolarSources();
+ solarMotes.visible=solarParticles.visible=true;solarMotes.material.opacity=.84*u;solarParticles.material.opacity=.80*u;solarParticles.material.size=.29*(.35+.65*u);
+ for(let i=0;i<solarCount;i++){
+  const src=solarSources[i],baseColor=src.kind==='ground'?soilEnergy:plantEnergy;
+  for(let j=0;j<=solarSegments;j++){
+   const span=.28+.72*u,t=1-span+span*j/solarSegments,k=(i*(solarSegments+1)+j)*6;
+   solarPath(src,solarTarget,t,age,solarP);solarPath(src,solarTarget,Math.min(1,t+.018),age,solarNext);
+   if(j===solarSegments)solarPath(src,solarTarget,t-.018,age,solarNext);
+   solarNext.sub(solarP);solarView.copy(cam.position).sub(solarP);solarSide.crossVectors(solarNext,solarView).normalize();
+   const pulse=.48+.52*Math.abs(Math.sin(t*13-i*1.9-age*5)),width=(.020+.11*pulse)*Math.sin(Math.PI*j/solarSegments)*(.24+.76*u);
+   solarPositions[k]=solarP.x-solarSide.x*width;solarPositions[k+1]=solarP.y-solarSide.y*width;solarPositions[k+2]=solarP.z-solarSide.z*width;
+   solarPositions[k+3]=solarP.x+solarSide.x*width;solarPositions[k+4]=solarP.y+solarSide.y*width;solarPositions[k+5]=solarP.z+solarSide.z*width;
+   solarColor.copy(baseColor).lerp(tipEnergy,t*.85).multiplyScalar((.48+.52*Math.sin(Math.PI*t))*(.65+.35*pulse));
+   for(let q=0;q<2;q++){solarColors[k+q*3]=solarColor.r;solarColors[k+q*3+1]=solarColor.g;solarColors[k+q*3+2]=solarColor.b}
+  }
+  for(let j=0;j<7;j++){
+   const t=(age*(.58+.08*(i%3))+j*.137+i*.111)%1,k=(i*7+j)*3;
+   solarPath(src,solarTarget,t,age,solarP);solarParticlePositions[k]=solarP.x;solarParticlePositions[k+1]=solarP.y;solarParticlePositions[k+2]=solarP.z;
+   solarColor.copy(baseColor).lerp(tipEnergy,t);solarParticleColors[k]=solarColor.r;solarParticleColors[k+1]=solarColor.g;solarParticleColors[k+2]=solarColor.b;
+  }
+ }
+ for(const a of [solarGeometry.attributes.position,solarGeometry.attributes.color,solarParticleGeometry.attributes.position,solarParticleGeometry.attributes.color])a.needsUpdate=true;
+}
+
 function tensionBowDraw(){
- if(!(combat.held&&(combat.phase==='draw'||combat.phase==='hold')&&combat.frontReady&&combat.holdAge>1.5))return;
- const u=T.MathUtils.smoothstep(combat.holdAge,1.5,3);
+ if(!(combat.held&&(combat.phase==='draw'||combat.phase==='hold')&&combat.frontReady&&combat.holdAge>BOW2_HOLD))return;
+ const u=T.MathUtils.smoothstep(combat.holdAge,BOW2_HOLD,BOW3_HOLD);
  avatar.updateMatrixWorld(true);
  const l=leftHand.getWorldPosition(new T.Vector3()),r=rightHand.getWorldPosition(new T.Vector3()),elbow=rightHand.parent.getWorldPosition(new T.Vector3()),shoulder=rightHand.parent.parent.getWorldPosition(new T.Vector3());
  const pull=r.clone().sub(l).normalize(),axis=r.clone().sub(shoulder).normalize(),pole=elbow.clone().sub(shoulder);pole.addScaledVector(axis,-pole.dot(axis)).normalize();
@@ -192,9 +295,9 @@ function updateProps(){
  const bowInHand=isBow&&(combat.phase==='idle'||combat.phase==='release'||combat.frontReady);const bowParent=bowInHand?bowPivot:bowBack;
  if(legacy.bow.parent!==bowParent)bowParent.add(legacy.bow);legacy.bow.scale.setScalar(bowInHand?.66:.59);
  legacy.bow.visible=true;
- legacy.arrow.visible=false;arrowTipGlow.visible=false;hideBowSolar();combat.charge=0;
+ legacy.arrow.visible=false;arrowTipGlow.visible=false;hideBowSolar(false);combat.charge=0;
  if(!legacy.bow.visible)return;
- if(!bowInHand){for(let i=0;i<2;i++)lineBetween(legacy.cord[i],new T.Vector3(0,(i?1:-1)*1.13,.23),new T.Vector3(0,0,.23));return;}
+ if(!bowInHand){for(let i=0;i<2;i++)lineBetween(legacy.cord[i],new T.Vector3(0,(i?1:-1)*1.13,.23),new T.Vector3(0,0,.23));if(combat.held&&current==='Bow_Front_DrawHold'&&combat.phase==='draw')updateBowSolar(combat.holdAge,false);return;}
 
  avatar.updateMatrixWorld(true);
  // Pose the old bow vertically relative to the game scene, with its string facing the draw hand.
@@ -207,8 +310,8 @@ function updateProps(){
  const nock=drawing?legacy.bow.worldToLocal(r.clone()):new T.Vector3(0,0,.23);
  legacy.arrow.visible=drawing;
  for(let i=0;i<2;i++){const tip=new T.Vector3(0,(i?1:-1)*1.13,.23);lineBetween(legacy.cord[i],tip,nock)}
- if(drawing){const start=legacy.bow.localToWorld(nock.clone());const aim=l.clone().sub(start).normalize();if(combat.locked){const desired=enemyAimPoint.clone().sub(start).normalize(),acquire=T.MathUtils.smoothstep(combat.holdAge,.18,.90);aim.lerp(desired,acquire).normalize()}legacy.arrow.position.copy(start);legacy.arrow.quaternion.setFromUnitVectors(new T.Vector3(0,0,-1),aim);combat.aimStart.copy(start);combat.aimDirection.copy(aim)}
- const charge=drawing&&current==='Bow_Front_DrawHold'?T.MathUtils.smoothstep(combat.holdAge,.24,1.55):0;combat.charge=charge;
+ if(drawing){const start=legacy.bow.localToWorld(nock.clone());const aim=l.clone().sub(start).normalize();if(combat.locked){const desired=enemyAimPoint.clone().sub(start).normalize(),acquire=combat.releaseRequested?1:T.MathUtils.smoothstep(combat.holdAge,.18,.90);aim.lerp(desired,acquire).normalize()}legacy.arrow.position.copy(start);legacy.arrow.quaternion.setFromUnitVectors(new T.Vector3(0,0,-1),aim);combat.aimStart.copy(start);combat.aimDirection.copy(aim)}
+ const charge=drawing&&current==='Bow_Front_DrawHold'?T.MathUtils.smoothstep(combat.holdAge,.24,BOW2_HOLD):0;combat.charge=charge;
  legacy.arrow.traverse(o=>{if(o.isMesh&&o.material.emissive){o.material.emissive.setHex(charge>0?0xffc54d:0x000000);o.material.emissiveIntensity=.38*charge}});
  if(drawing&&current==='Bow_Front_DrawHold'){legacy.arrow.updateMatrixWorld(true);arrowTipGlow.position.copy(legacy.arrow.localToWorld(new T.Vector3(0,0,-1.39)));arrowTipGlow.visible=true;arrowTipGlow.material.opacity=.18+.76*charge;arrowTipGlow.material.color.setHex(0xffe697);arrowTipGlow.scale.setScalar((.12+.68*charge)*CHARACTER_SCALE);updateBowSolar(combat.holdAge)}
 
@@ -611,7 +714,7 @@ function beginCombo(kind){
  const action=startSinglePose(profile.clip,true,link?.stage?.valueOf()>=2?.085:.125);importedTrailHistory.length=0;importedTrailSerial=combat.comboSerial;action.time=combat.comboT;
 
 }
-function beginBow(){if(arena.result||combat.phase!=='idle')return;combat.held=true;combat.holdAge=0;combat.bowLevel3Ready=false;combat.releaseRequested=false;combat.frontReady=false;combat.charge=0;changePhase('draw');combat.locked=!arena.result&&walkPos.distanceTo(enemyAimPoint)<45;
+function beginBow(){if(arena.result||combat.phase!=='idle')return;combat.held=true;combat.holdAge=0;combat.bowReleaseLevel=null;combat.bowLevel3Ready=false;combat.releaseRequested=false;combat.frontReady=false;combat.charge=0;changePhase('draw');combat.locked=!arena.result&&walkPos.distanceTo(enemyAimPoint)<45;
  if(combat.locked){const targetYaw=Math.atan2(walkPos.x-enemyAimPoint.x,walkPos.z-enemyAimPoint.z);combat.autoTurn={from:wyaw,delta:Math.atan2(Math.sin(targetYaw-wyaw),Math.cos(targetYaw-wyaw)),age:0};}
  else combat.autoTurn=null;
  const finalYaw=combat.autoTurn?combat.autoTurn.from+combat.autoTurn.delta:wyaw;
@@ -630,9 +733,10 @@ function playSwordSound(kind){
  const src=hitAudio.createBufferSource();src.buffer=kind==='slam'?swordBoom:swordNoise;src.connect(hitAudio.destination);src.start();if(kind==='slam')combat.swordSounds++;else combat.slashSounds++;
 }
 function playHitSound(){if(!hitAudio||!hitBuffer||hitAudio.state!=='running')return;const src=hitAudio.createBufferSource();src.buffer=hitBuffer;src.connect(hitAudio.destination);src.start();combat.hitSounds++}
-function statueVisualHit(point,power=1){if(!arenaDamage('arrow',power))return;combat.impacts++;playHitSound();const flash=new T.Sprite(new T.SpriteMaterial({map:chargeTexture,color:0xffc86a,transparent:true,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false,opacity:.88}));flash.position.copy(point);flash.scale.setScalar(.38*CHARACTER_SCALE);scene.add(flash);combat.hitFX.push({flash,age:0})}
+function statueVisualHit(point,level=1){if(!arenaDamage(level===2?'arrow2':'arrow',1))return;combat.impacts++;playHitSound();const flash=new T.Sprite(new T.SpriteMaterial({map:chargeTexture,color:0xffc86a,transparent:true,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false,opacity:.88}));flash.position.copy(point);flash.scale.setScalar(.38*CHARACTER_SCALE);scene.add(flash);combat.hitFX.push({flash,age:0})}
 let arrow3Carry=null,arrow3Follow=null;const arrow3Camera={weight:0,pos:new T.Vector3(),look:new T.Vector3(),ready:false},arrow3Stats={shots:0,contacts:0,wallHits:0,pinsEnded:0,lastTravel:0,lastPinTime:0,lastWall:null,lands:0,fallsCompleted:0,lastShotDistance:0,lastLandingClearance:null,lastContact:null,surfaceHits:0,impactSoundCount:0,lastContactTime:0};
-const BOW3_HOLD=3,BOW3_MAX_DRAG=8.4;
+const BOW2_HOLD=1,BOW3_HOLD=2,BOW3_MAX_DRAG=8.4;
+function bowLevelAt(age){return age>=BOW3_HOLD-1e-6?3:age>=BOW2_HOLD-1e-6?2:1}
 const ribbonVertexShader='varying vec2 vUV; void main(){vUV=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}';
 const ribbonFragmentShader='varying vec2 vUV; uniform float phase; uniform float strand; void main(){float x=abs(vUV.y-.5)*2.0;float core=exp(-x*x*30.0);float halo=exp(-x*x*4.5);float fade=smoothstep(0.0,.08,vUV.x)*(1.0-smoothstep(.63,1.0,vUV.x));float shimmer=.83+.17*sin(phase*3.4-vUV.x*17.0+strand);vec3 col=mix(vec3(1.0,.51,.08),vec3(1.0,.94,.58),core);gl_FragColor=vec4(col,fade*shimmer*(.56*core+.17*halo));}';
 const RIBBON_STEPS=54;
@@ -901,17 +1005,18 @@ function advanceArrow3Carry(elapsed){
  advanceGadaDrop(elapsed);return true
 }
 function updateArrow3Camera(elapsed){
- const f=arrow3Follow,landingFocus=arrow3Carry&&(arrow3Carry.stage==='contact'||arrow3Carry.stage==='flight'||(arrow3Carry.stage==='landed'&&arrow3Carry.downAge<.30)),allowed=(f||landingFocus)&&combat.phase!=='dodge'&&combat.phase!=='combo'&&combat.phase!=='swordCharge'&&combat.phase!=='draw'&&(!arena.result||landingFocus);
- if(allowed){const target=arrow3Carry?enemyAimPoint.clone():f.mesh.localToWorld(new T.Vector3(0,0,-.85)),dir=(arrow3Carry?.dir||f.direction).clone().setY(0).normalize(),side=new T.Vector3(-dir.z,0,dir.x);
- const contactFocus=arrow3Carry?.stage==='contact';const want=target.clone().addScaledVector(dir,contactFocus?-4.8:landingFocus?-7.7:-3.7).addScaledVector(side,contactFocus?4.5:landingFocus?3.4:5.0).addScaledVector(upAxis,contactFocus?1.7:landingFocus?2.20:1.80);
+ const f=arrow3Follow,allowed=!!f&&f.age<=.32&&combat.phase!=='dodge'&&combat.phase!=='combo'&&combat.phase!=='swordCharge'&&combat.phase!=='draw'&&!arena.result;
+ if(allowed){const target=f.mesh.localToWorld(new T.Vector3(0,0,-.85)),dir=f.direction.clone().setY(0).normalize(),side=new T.Vector3(-dir.z,0,dir.x);
+ const want=target.clone().addScaledVector(dir,-3.7).addScaledVector(side,5).addScaledVector(upAxis,1.8);
  want.y=Math.max(want.y,fy(want.x,want.z)+.8);const look=target.clone().addScaledVector(dir,1.1);
  if(!arrow3Camera.ready){arrow3Camera.pos.copy(cam.position);arrow3Camera.look.copy(walkPos).addScaledVector(upAxis,2.3);arrow3Camera.ready=true}
- arrow3Camera.pos.lerp(want,1-Math.exp(-elapsed*(landingFocus?6.2:10.5)));arrow3Camera.look.lerp(look,1-Math.exp(-elapsed*8));
+ arrow3Camera.pos.lerp(want,1-Math.exp(-elapsed*7.5));arrow3Camera.look.lerp(look,1-Math.exp(-elapsed*8));
  }
- arrow3Camera.weight+=((allowed?(landingFocus?.72:.82):0)-arrow3Camera.weight)*(1-Math.exp(-elapsed*(allowed?(landingFocus?6.2:10.5):5.2)));
+ arrow3Camera.weight+=((allowed?.54:0)-arrow3Camera.weight)*(1-Math.exp(-elapsed*(allowed?11:9.5)));
  if(arrow3Camera.weight>.002){const look=new T.Vector3(0,0,-1).applyQuaternion(cam.quaternion).multiplyScalar(Math.max(4,cam.position.distanceTo(walkPos))).add(cam.position);cam.position.lerp(arrow3Camera.pos,arrow3Camera.weight);look.lerp(arrow3Camera.look,arrow3Camera.weight);cam.lookAt(look)}else arrow3Camera.ready=false
 }
-function advanceVisualFlight(f,dt){const tip=f.mesh.localToWorld(new T.Vector3(0,0,-1.39)),travel=dt*28,rel=tip.clone().sub(enemyAimPoint),b=rel.dot(f.direction),c=rel.lengthSq()-(.48*CHARACTER_SCALE)**2,disc=b*b-c;let hit=Infinity;if(c<=0)hit=0;else if(disc>=0&&b<0)hit=-b-Math.sqrt(disc);const wall=obstacleAhead(f,tip);if(wall<=Math.min(hit,travel))return true;if(hit<=travel&&!arena.result){const contact=tip.addScaledVector(f.direction,hit);statueVisualHit(contact,f.power||1);return true}f.mesh.position.addScaledVector(f.direction,travel);return false}
+
+function advanceVisualFlight(f,dt){const tip=f.mesh.localToWorld(new T.Vector3(0,0,-1.39)),travel=dt*28,rel=tip.clone().sub(enemyAimPoint),b=rel.dot(f.direction),c=rel.lengthSq()-(.48*CHARACTER_SCALE)**2,disc=b*b-c;let hit=Infinity;if(c<=0)hit=0;else if(disc>=0&&b<0)hit=-b-Math.sqrt(disc);const wall=obstacleAhead(f,tip);if(wall<=Math.min(hit,travel))return true;if(hit<=travel&&!arena.result){const contact=tip.addScaledVector(f.direction,hit);statueVisualHit(contact,f.level||1);return true}f.mesh.position.addScaledVector(f.direction,travel);return false}
 
 // Traversal is local movement only; use the village's original collision height data.
 function headingFromInput(){const {x,z}=movementInput();if(Math.hypot(x,z)<dead)return null;return new T.Vector3(x*Math.cos(wyaw)-z*Math.sin(wyaw),0,-x*Math.sin(wyaw)-z*Math.cos(wyaw)).normalize()}
@@ -1135,8 +1240,8 @@ function advanceTraverse(dt){
  }
  if(u>=1){walkPos.copy(a.end);combat.traversal=null;combat.vaultCooldown=.55;changePhase('idle');startSinglePose('Idle',false,.20)}
 }
-function releaseBow(){if(!combat.held)return;unlockHitAudio();combat.held=false;combat.releaseRequested=true}
-function launchVisual(){if(combat.phase==='release')return;const flight=legacy.arrow.clone(true);flight.visible=true;flight.position.copy(combat.aimStart);flight.quaternion.setFromUnitVectors(new T.Vector3(0,0,-1),combat.aimDirection);scene.add(flight);const f={mesh:flight,direction:combat.aimDirection.clone(),age:0,travel:0,origin:combat.aimStart.clone(),power:arena.mode==='duel'?.6+.4*T.MathUtils.smoothstep(combat.holdAge,.24,1.55):1,level3:combat.holdAge>=BOW3_HOLD-1e-6};if(f.level3){f.coil=decorateArrow3(flight);arrow3Stats.shots++;arrow3Follow=f}combat.flights.push(f);combat.shots++;combat.cameraHoldRemaining=1;legacy.arrow.visible=false;arrowTipGlow.visible=false;hideBowSolar();changePhase('release');combat.autoTurn=null;startSinglePose('Archery_Shot_3',true,.20)}
+function releaseBow(){if(!combat.held)return;unlockHitAudio();combat.bowReleaseLevel=bowLevelAt(combat.holdAge);combat.held=false;combat.releaseRequested=true}
+function launchVisual(){if(combat.phase==='release')return;const flight=legacy.arrow.clone(true);flight.visible=true;flight.position.copy(combat.aimStart);flight.quaternion.setFromUnitVectors(new T.Vector3(0,0,-1),combat.aimDirection);scene.add(flight);const level=combat.bowReleaseLevel??bowLevelAt(combat.holdAge);const f={mesh:flight,direction:combat.aimDirection.clone(),age:0,travel:0,origin:combat.aimStart.clone(),power:1,level,level3:level===3};if(f.level3){f.coil=decorateArrow3(flight);arrow3Stats.shots++;arrow3Follow=f}combat.flights.push(f);combat.shots++;combat.cameraHoldRemaining=1;legacy.arrow.visible=false;arrowTipGlow.visible=false;hideBowSolar();changePhase('release');combat.autoTurn=null;startSinglePose('Archery_Shot_3',true,.20)}
 function finishCombat(){cancelCombat(combat.phase==='release');startSinglePose('Idle',false,.18)}
 function finishComboBeat(){
  const stage=combat.comboStage,link={kind:combat.comboKind,stage:stage+1,remaining:swordChainWindow,heading:combat.comboHeading,slashes:swordFX.slashes,hits:swordFX.sweepHits};
@@ -1166,7 +1271,7 @@ function combatTick(dt,elapsed){
   const a=Array.from(heavyRootCurve.evaluate(old+HEAVY_SPLIT)),b=heavyRootCurve.evaluate(combat.chargeT+HEAVY_SPLIT),step=new T.Vector3(b[0]-a[0],0,b[2]-a[2]).multiplyScalar(CHARACTER_SCALE).applyAxisAngle(upAxis,heading.target);
   tryStep(step.x,0);tryStep(0,step.z);
  }
- if(aiming){combat.holdAge+=elapsed;if(combat.holdAge>=3&&!combat.bowLevel3Ready){combat.bowLevel3Ready=true;playChargeCue()}}combat.vaultCooldown=Math.max(0,combat.vaultCooldown-elapsed);if(combat.traversal)advanceTraverse(dt);if(combat.phase==='dodge')advanceDodge(dt);
+ if(aiming){combat.holdAge+=elapsed;if(bowLevelAt(combat.holdAge)===3&&!combat.bowLevel3Ready){combat.bowLevel3Ready=true;playChargeCue()}}combat.vaultCooldown=Math.max(0,combat.vaultCooldown-elapsed);if(combat.traversal)advanceTraverse(dt);if(combat.phase==='dodge')advanceDodge(dt);
  // One progress curve governs the body and head. No early head lock.
  const turning=combat.phase==='draw'||combat.phase==='hold';
  if(turning&&combat.bodyTurn){const a=combat.bodyTurn;a.age+=elapsed;const u=T.MathUtils.smoothstep(a.age,0,turnDuration);face=a.from+a.delta*u;combat.lookWeight=u;if(combat.headPlan){const h=combat.headPlan;h.yaw=h.fromYaw+h.delta*u;h.pitch=T.MathUtils.lerp(h.fromPitch,h.toPitch,u)}if(u>=1)combat.bodyTurn=null}
@@ -2237,11 +2342,14 @@ function updateEnemyHealthLayers(){
  textIfChanged($('enemyPercentText'),mode==='practice'?'':(layerCount?Math.ceil((hp-index*size)/size*100):0)+'%');
  textIfChanged($('enemyLayerText'),mode==='practice'?'':'X'+layerCount);
 }
-function updateArenaHUD(elapsed){
+function updateBowLevelHUD(){
  const level=$('bowLevel');
  const aiming=combat.held&&(combat.phase==='draw'||combat.phase==='hold')&&!arena.result;
  level.hidden=!aiming;
- textIfChanged(level,aiming?(combat.holdAge>=BOW3_HOLD-1e-6?'BOW LV 3 • READY':combat.holdAge>=1.55?'BOW LV 2':'BOW LV 1'):'');
+ textIfChanged(level,aiming?(bowLevelAt(combat.holdAge)===3?'BOW LV 3 • READY':bowLevelAt(combat.holdAge)===2?'BOW LV 2':'BOW LV 1'):'');
+}
+function updateArenaHUD(elapsed){
+ updateBowLevelHUD();
  feedbackTime=Math.max(0,feedbackTime-elapsed);if(!feedbackTime)textIfChanged(arenaFeedback,'');heroDamageFX.style.opacity=(arena.heroHurt*.8).toFixed(2);if(lastDisplayedHeroHP>arena.heroHP)pulseHealth($('heroHealth'));lastDisplayedHeroHP=arena.heroHP;arenaHeroBar.style.transform='scaleX('+arena.heroHP/arenaStats.hero+')';updateEnemyHealthLayers();textIfChanged($('heroHPText'),Math.ceil(arena.heroHP/arenaStats.hero*100)+'%');textIfChanged(arenaStatus,arena.mode==='practice'?'TRAINING • NO DAMAGE':arena.result?'':arena.state==='stomp'?'GROUND STOMP · DODGE!':arena.state==='windup'?'INCOMING ATTACK':arena.state==='recover'||arena.state==='hurt'?'COUNTER NOW':arena.state==='evade'?'DANAV EVADING':arena.engaged?'DUEL':'APPROACH THE DANAV');const cls=arena.state==='windup'?'warn':arena.state==='recover'||arena.state==='hurt'?'counter':'';if(arenaStatus.className!==cls)arenaStatus.className=cls}
 function updateArena(dt,elapsed){
  if(mode!=='hero')return;clearEnemyStaggerFloor();clearStompFloor();if(arrow3Carry&&advanceArrow3Carry(elapsed)){handleArenaEvents();updateArenaHUD(elapsed);updateArrow3Debris(elapsed);return}updateArrow3Debris(elapsed);const sim=dt*combat.slow,input=readArenaInput();arena.tick(sim,input);
@@ -2300,11 +2408,11 @@ function update(dt,elapsed=dt){
  headAlignment.align();
  expression.update(elapsed,walkPos,combat,enemyLookPoint,arena,face);
 }
-function simulate(dt,elapsed){pollGamepad(dt);updateArena(dt,elapsed);advanceSwordPress(elapsed);combatTick(dt,elapsed);moveMode(dt*combat.slow,elapsed);const rate=combat.phase==='draw'||combat.phase==='hold'?.5:1;mixer.update(combat.phase==='combo'?combat.comboDt:combat.phase==='airSlam'?combat.airDt:combat.phase==='swordCharged'?combat.chargeDt:combat.phase==='dodge'?combat.dodge?.dt??0:dt*rate);blendSnapshot(elapsed);settleVaultPose(elapsed);groundChargePose();groundFinisherPose();poseBowFeet();tensionBowDraw();updateProps();guideSwordPose();if(combat.dodge?.parry)poseParry(combat.dodge);updateChargeVisual();aimHead(elapsed);updateHeroReaction(elapsed);updateSwordFX(elapsed);updateDodgeFocus(elapsed);afterPose();handleArenaEvents()}
+function simulate(dt,elapsed){pollGamepad(dt);updateArena(dt,elapsed);advanceSwordPress(elapsed);combatTick(dt,elapsed);moveMode(dt*combat.slow,elapsed);const rate=combat.phase==='draw'||combat.phase==='hold'?.5:1;mixer.update(combat.phase==='combo'?combat.comboDt:combat.phase==='airSlam'?combat.airDt:combat.phase==='swordCharged'?combat.chargeDt:combat.phase==='dodge'?combat.dodge?.dt??0:dt*rate);blendSnapshot(elapsed);settleVaultPose(elapsed);groundChargePose();groundFinisherPose();poseBowFeet();tensionBowDraw();updateProps();guideSwordPose();if(combat.dodge?.parry)poseParry(combat.dodge);updateChargeVisual();aimHead(elapsed);updateHeroReaction(elapsed);updateSwordFX(elapsed);updateDodgeFocus(elapsed);afterPose();handleArenaEvents();updateBowLevelHUD()}
 const renderBudget=new RenderBudget(Math.min(devicePixelRatio,1.5));let last=performance.now();function frame(t){const elapsed=Math.min(Math.max((t-last)/1000,0),.25);last=t;if(!document.hidden){const previous=renderBudget.scale,next=renderBudget.sample(elapsed);if(Math.abs(next-previous)>.001)r.setPixelRatio(next);update(elapsed);r.render(scene,cam)}requestAnimationFrame(frame)}
 document.addEventListener('visibilitychange',()=>{last=performance.now();renderBudget.resetTiming()});
 modeTo('hero');document.querySelector('[data-speed=walk]').style.background='#997348';window.mapQA={model,scene,cam,r,fy,tryStep,enemyStep,terrainClear,bodyMoveClear,bodySpace:DUEL_SPACE,bodyRadius:HERO_BODY_RADIUS,actualBodyGap:ACTUAL_BODY_GAP,stompQA:()=>({heroHits:heroStompHits,heroRecoil:heroStompRecoil?{age:heroStompRecoil.age,travel:heroStompRecoil.travel}:null,guard:arena.state==='stomp'&&arena.age<arenaStats.stompLand+arenaStats.stompWave,origin:stompOrigin?.toArray(),wave:stompWaveRing.visible,radius:stompWaveRing.scale.x,dust:stompDust.visible,lift:stompLandingLift,warning:stompWarningRing.visible,pivotOffset:stompRootOffset}),enemyParryStagger:()=>enemyParryStagger?{age:enemyParryStagger.age,travel:enemyParryStagger.travel,stepAmount:enemyParryStagger.stepAmount}:null,walkPos,modeTo,update,keys:()=>keys,triangles:villageTriangles,ground,villageFit,spawn,enemy,enemyTriangles,enemyAimPoint,enemyLookPoint,enemyStance,enemyIdleBones,arena,arenaRestart,arenaDamage,readArenaInput,renderBudget,padInput,gadaPivot,gadaAsset,gadaTriangles,enemyRightHand,arrow3:()=>({carry:arrow3Carry?{stage:arrow3Carry.stage,distance:arrow3Carry.distance,pinAge:arrow3Carry.pinAge,wall:arrow3Carry.wall?.toArray(),progress:arrow3Carry.age/arrow3Carry.duration,contactAge:arrow3Carry.contactAge,downAge:arrow3Carry.downAge,recoverAge:arrow3Carry.recoverAge}:null,stats:{...arrow3Stats},follow:!!arrow3Follow,cameraWeight:arrow3Camera.weight,impact:arrow3Impacts.map(x=>({age:x.age,point:x.point.toArray(),flash:x.sprites.map(y=>({kind:y.kind,opacity:y.o.material.opacity,scale:y.o.scale.x})),dust:x.dust.length})),shake:swordFX.shakeAge,shakePower:swordFX.shakePower}),findArrow3Wall,bowGait};
-window.veerQA={expression,clash,airPound,AIR_SLAM_LAND,heavyCharge,heavyWaves,heavyDebris,heavyContacts,HEAVY_IMPACT,importedCombo,importedImpactLog,importedTrailMesh,importedDustBursts,avatar,mixer,clips,actions,skeleton,play:previewMotion,speed:n=>speedName=n,mode:()=>mode,current:()=>current,shot:()=>shot,face:()=>face,swordPivot,bowPivot,legacy,rightHand,leftHand,prop:n=>{selectedProp=n},stick,swordBack,bowBack,torso,cameraAngles:()=>({yaw:wyaw,pitch:wpitch,zoom:zoomDistance}),comboCamera:()=>({...comboCamera}),clearStick,combat,beginSword,beginHeavyCombo,beginBow,releaseBow,beginTraverse,beginDodge,dodgeMoves,findVault,traverseClip,runningJumpClip,airSlamClip,groundComboOriginal,chargeHoldClip,chargeReleaseClip,chargeSparks,chargeAura,swordFX,swordTip,swordOrigin,headBone,headForwardLocal,neckBone,jogRuntime,sprintRuntime,swordAsset,frontBowClip,frontDrawLength,arrowTipGlow,bowCorona,solarMotes,poseTransition:()=>poseTransition};
+window.veerQA={expression,clash,airPound,AIR_SLAM_LAND,heavyCharge,heavyWaves,heavyDebris,heavyContacts,HEAVY_IMPACT,importedCombo,importedImpactLog,importedTrailMesh,importedDustBursts,avatar,mixer,clips,actions,skeleton,play:previewMotion,speed:n=>speedName=n,mode:()=>mode,current:()=>current,shot:()=>shot,face:()=>face,swordPivot,bowPivot,legacy,rightHand,leftHand,prop:n=>{selectedProp=n},stick,swordBack,bowBack,torso,cameraAngles:()=>({yaw:wyaw,pitch:wpitch,zoom:zoomDistance}),comboCamera:()=>({...comboCamera}),clearStick,combat,beginSword,beginHeavyCombo,beginBow,releaseBow,beginTraverse,beginDodge,dodgeMoves,findVault,traverseClip,runningJumpClip,airSlamClip,groundComboOriginal,chargeHoldClip,chargeReleaseClip,chargeSparks,chargeAura,swordFX,swordTip,swordOrigin,headBone,headForwardLocal,neckBone,jogRuntime,sprintRuntime,swordAsset,frontBowClip,frontDrawLength,arrowTipGlow,bowCorona,solarMotes,bowOrb,solarParticles,bowChargeQA:()=>({level:bowLevelAt(combat.holdAge),age:combat.holdAge,orbRadius:bowOrb.scale.x,orbVisible:bowOrb.visible,red:bowOrbColor.toArray(),sources:solarSources.map(s=>({kind:s.kind,p:s.p.toArray()})),ribbons:solarMotes.visible,particles:solarParticles.visible,ribbonOpacity:solarMotes.material.opacity,particleOpacity:solarParticles.material.opacity,particleSize:solarParticles.material.size,camera:arrow3Camera.weight}),poseTransition:()=>poseTransition};
 // The first real frame is ready before the artwork can fade. No fixed loading delay.
 r.render(scene,cam);window.mapReady=true;window.veerLoadingReady?.();requestAnimationFrame(frame)
 })().catch(e=>{document.getElementById('status').textContent='Map / Veer import failed: '+e.message;window.veerLoadingFailed?.();console.error(e)})
