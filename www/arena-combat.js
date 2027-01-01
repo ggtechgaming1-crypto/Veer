@@ -7,7 +7,7 @@ const STATS=Object.freeze({hero:100,enemy:240*50,enemyLayerHP:240,enemyLayers:50
 const DAMAGE=Object.freeze({slash1:18,slash2:21,slam:34,air:38,arrow:24,arrow3:120,charge:56});
 class ArenaCombat {
  constructor(){this.mode='duel';this.reset()}
- reset(){this.heroHP=STATS.hero;this.enemyHP=STATS.enemy;this.state='idle';this.age=0;this.cooldown=1.35;this.invuln=0;this.heroHurt=0;this.enemyHurt=0;this.result=null;this.engaged=false;this.attackNo=0;this.enemyEvades=0;this.heroDodges=0;this.heroHits=0;this.enemyHits=0;this.lastDamage=0;this.heavy=false;this.lockYaw=0;this.evadeDir=1;this.evadeReady=0;this.lastAttackHit=false;this.time=0;this.events=[];this.totalDamage=0;this.posture=0;this.comboHits=0;this.difficulty='normal';}
+ reset(){this.heroHP=STATS.hero;this.enemyHP=STATS.enemy;this.state='idle';this.age=0;this.cooldown=1.35;this.invuln=0;this.heroHurt=0;this.enemyHurt=0;this.result=null;this.engaged=false;this.attackNo=0;this.enemyEvades=0;this.heroDodges=0;this.heroHits=0;this.enemyHits=0;this.lastDamage=0;this.heavy=false;this.lockYaw=0;this.evadeDir=1;this.evadeReady=0;this.lastAttackHit=false;this.lastAttackParried=false;this.time=0;this.events=[];this.totalDamage=0;this.posture=0;this.comboHits=0;this.difficulty='normal';}
  setMode(mode){this.mode=mode==='practice'?'practice':'duel';this.reset()}
  emit(type,detail={}){this.events.push({type,...detail});if(this.events.length>64)this.events.shift()}
  transition(state){this.state=state;this.age=0;this.emit('state',{state})}
@@ -26,6 +26,7 @@ class ArenaCombat {
  hitHero(input){
   if(this.result||this.mode!=='duel')return false;
   if(input.distance>(this.heavy?STATS.heavyRange:STATS.hitRange)||Math.abs(wrap(input.targetYaw-this.lockYaw))>(this.heavy?STATS.heavyAngle:STATS.hitAngle)||!input.lineOpen){this.emit('miss');return false}
+  if(input.parrying){this.lastAttackParried=true;this.heroDodges++;this.emit('parry',{heavy:this.heavy});return false}
   const vulnerable=!input.invulnerable&&!input.airborne&&this.invuln<=0;
   if(!vulnerable){if(input.invulnerable){this.heroDodges++;this.emit('perfect-dodge')}else this.emit('miss');return false}
   const damage=(this.heavy?21:13)*(this.difficulty==='easy'?.55:1);const amount=Math.round(damage);this.heroHP=Math.max(0,this.heroHP-amount);this.heroHurt=.4;this.invuln=STATS.iframes;this.heroHits++;this.emit('hero-hit',{damage:amount,hp:this.heroHP});if(!this.heroHP){this.result='defeat';this.transition('idle');this.emit('defeat')}
@@ -45,11 +46,11 @@ class ArenaCombat {
     // Avoid repeated defensive spam. Evade only on an independent periodic cadence,
     // not instant input-reading; there is always a recovery window.
     if(this.attackNo>0&&this.attackNo%3===0&&this.evadeReady<=0){this.evadeDir=this.enemyEvades%2?-1:1;this.enemyEvades++;this.evadeReady=4.2;this.transition('evade');return}
-    this.attackNo++;this.heavy=this.attackNo%3===0;this.lockYaw=input.facing;this.lastAttackHit=false;this.transition('windup');this.emit('warning',{heavy:this.heavy});return;
+    this.attackNo++;this.heavy=this.attackNo%3===0;this.lockYaw=input.facing;this.lastAttackHit=false;this.lastAttackParried=false;this.transition('windup');this.emit('warning',{heavy:this.heavy});return;
    case 'windup':
     // Track only during the first quarter of the warning; commit the direction afterward.
     if(this.age<.22)this.lockYaw=input.facing;
-    if(this.age+1e-7>=this.windupDuration()){this.lastAttackHit=this.hitHero(input);if(!this.result)this.transition('recover');this.cooldown=.65;this.emit('strike',{hit:this.lastAttackHit,heavy:this.heavy})}return;
+    if(this.age+1e-7>=this.windupDuration()){this.lastAttackHit=this.hitHero(input);if(!this.result)this.transition('recover');this.cooldown=.65;this.emit('strike',{hit:this.lastAttackHit,heavy:this.heavy,parried:this.lastAttackParried})}return;
    case 'recover':if(this.age>=this.attackRecovery()){this.cooldown=.5;this.posture=0;this.transition('idle')}return;
    case 'evade':if(this.age>=.65){this.cooldown=.65;this.transition('idle')}return;
    case 'hurt':if(this.age>=.32){this.cooldown=Math.max(this.cooldown,.35);this.transition('idle')}return;
