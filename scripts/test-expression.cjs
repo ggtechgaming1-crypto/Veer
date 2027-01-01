@@ -25,6 +25,13 @@ async function test(){
    const lids=q.headBone.getObjectByName('Veer rolling eyelids');
    const mouth=q.headBone.getObjectByName('Veer oral cavity and dental arches');
    const results=[];
+   const frame=bone=>{
+    const index=q.skeleton.bones.indexOf(bone);
+    const inverse=new THREE.Quaternion().setFromRotationMatrix(q.skeleton.boneInverses[index]);
+    const world=new THREE.Quaternion();
+    return ()=>bone.getWorldQuaternion(world).multiply(inverse);
+   };
+   const head=frame(q.headBone),chest=frame(q.torso),angles=new THREE.Euler();
    let rigMs=0;
    const animate=e.update;
    e.update=(...args)=>{
@@ -33,12 +40,16 @@ async function test(){
     rigMs+=performance.now()-start;
    };
    function sample(name,n){
+    let roll=0,twist=0;
     let spring=0,jaw=0,closed=false,reopened=false,gaze=0;
     const clips=new Set(),phases=new Set();
     rigMs=0;
     const start=performance.now();
     for(let i=0;i<n;i++){
      m.update(1/60);
+     const pose=head();
+     roll=Math.max(roll,Math.abs(angles.setFromQuaternion(pose,'YXZ').z));
+     twist=Math.max(twist,Math.abs(angles.setFromQuaternion(chest().invert().multiply(pose),'YXZ').y));
      clips.add(q.current());
      phases.add(q.combat.phase);
      const c=e.controls;
@@ -63,7 +74,8 @@ async function test(){
     if(name==='heavy')check(clips.has('Heavy_Sword_Combo'),'heavy clip');
     if(name==='jump')check(phases.has('jump')&&!q.combat.traversal,'jump and landing');
     if(name==='normal'||name==='heavy')check(phases.has('combo')&&jaw>.3,name+' effort');
-    results.push({name,clips:[...clips],spring,jaw,ms,rigMs:rigMs/n});
+    check(roll<Math.PI/9&&twist<Math.PI/3,name+' head alignment '+[roll,twist]);
+    results.push({name,roll,twist,clips:[...clips],spring,jaw,ms,rigMs:rigMs/n});
    }
    m.arenaRestart('practice');
    sample('idle',210);

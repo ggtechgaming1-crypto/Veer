@@ -150,6 +150,44 @@ const headBone=skeleton.bones.find(b=>/Head$/.test(b.name)),neckBone=skeleton.bo
 const expression=await createVeerExpression(T,gltf.scene,headBone);
 const headForwardLocal=new T.Vector3(0,0,1).applyQuaternion(headBone.getWorldQuaternion(new T.Quaternion()).invert());
 const hipParentRest=hipBone.parent.getWorldQuaternion(new T.Quaternion());
+// Compare the animated head and chest in their shared bind frame. Keep the
+// original clip pose separate so held frames never accumulate corrections.
+function createHeadAlignment(){
+ const bind=b=>new T.Quaternion().setFromRotationMatrix(
+  skeleton.boneInverses[skeleton.bones.indexOf(b)]).normalize();
+ const chestBind=bind(torso),headBind=bind(headBone),toBone=headBind.clone().invert();
+ const inverseChest=new T.Quaternion(),chest=new T.Quaternion(),head=new T.Quaternion(),parent=new T.Quaternion();
+ const animated=new T.Quaternion(),angles=new T.Euler(0,0,0,'YXZ');
+ let applied=false;
+ function restore(){
+  if(applied)headBone.quaternion.copy(animated);
+  applied=false;
+ }
+ function align(){
+  if(arena.result==='defeat')return;
+  animated.copy(headBone.quaternion);
+  torso.getWorldQuaternion(chest).multiply(chestBind);
+  headBone.parent.getWorldQuaternion(parent);
+  head.copy(parent).multiply(animated).multiply(headBind);
+  angles.setFromQuaternion(head.premultiply(inverseChest.copy(chest).invert()),'YXZ');
+  // Preserve small turns. Ease into a limit as the shoulders twist.
+  const bow=combat.phase==='draw'||combat.phase==='hold'||combat.phase==='release';
+  const start=bow?.96:.48,range=bow?.36:.43;
+  const twist=Math.abs(angles.y);
+  if(twist>start)angles.y=Math.sign(angles.y)*(start+range*Math.tanh((twist-start)/range));
+  head.setFromEuler(angles).premultiply(chest);
+  // Level the eye line around the face's own forward axis, keeping pitch
+  // and some of the attack lean. Avoid strong corrections in deep bends.
+  angles.setFromQuaternion(head,'YXZ');
+  const roll=angles.z;
+  const upright=1-T.MathUtils.smoothstep(Math.abs(angles.x),.95,1.45);
+  angles.z-=T.MathUtils.clamp(roll-.26*Math.tanh(roll*2.5),-.62,.62)*upright;
+  headBone.quaternion.copy(parent.invert()).multiply(head.setFromEuler(angles)).multiply(toBone).normalize();
+  applied=true;
+ }
+ return {restore,align};
+}
+const headAlignment=createHeadAlignment();
 
 
 
@@ -1951,8 +1989,10 @@ function updateDodgeFocus(elapsed){const active=combat.phase==='dodge'&&combat.d
 // Consume the full frame interval without skipping collisions or animation
 // events. The frame loop already bounds stalls and resets on visibility changes.
 function update(dt,elapsed=dt){
+ headAlignment.restore();
  const steps=Math.ceil(elapsed/.04)||1,step=elapsed/steps;
  for(let i=0;i<steps;i++)simulate(step,step);
+ headAlignment.align();
  expression.update(elapsed,walkPos,combat,enemyLookPoint,arena,face);
 }
 function simulate(dt,elapsed){pollGamepad(dt);updateArena(dt,elapsed);advanceSwordPress(elapsed);combatTick(dt,elapsed);moveMode(dt*combat.slow,elapsed);const rate=combat.phase==='draw'||combat.phase==='hold'?.5:1;mixer.update(combat.phase==='combo'?combat.comboDt:combat.phase==='airSlam'?combat.airDt:combat.phase==='swordCharged'?combat.chargeDt:combat.phase==='dodge'?combat.dodge?.dt??0:dt*rate);blendSnapshot(elapsed);settleVaultPose(elapsed);groundChargePose();groundFinisherPose();poseBowFeet();tensionBowDraw();updateProps();guideSwordPose();if(combat.dodge?.parry)poseParry(combat.dodge);updateChargeVisual();aimHead(elapsed);updateHeroReaction(elapsed);updateSwordFX(elapsed);updateDodgeFocus(elapsed);afterPose();handleArenaEvents()}
