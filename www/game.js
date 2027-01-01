@@ -295,25 +295,42 @@ function makeTraversalClip(){
 const traverseClip=makeTraversalClip();
 // V42: KinemIQ/Quaternius CC0 takeoff, airborne and landing, retargeted
 // onto the unchanged Veer rig. Collision height is separate from animation.
-const JUMP_DURATION=1.23,JUMP_LIFT=.13,JUMP_LAND=.88,JUMP_RISE=1.35;
+const JUMP_LIFT=.14,JUMP_FLIGHT=.92,JUMP_RISE=2.05;
+const JUMP_LAND=JUMP_LIFT+JUMP_FLIGHT,JUMP_DURATION=JUMP_LAND+.38;
+const jumpDistance={walk:5.8,jog:8.8,sprint:11.2};
 const jumpDonors=await Promise.all(['Jump_take_off','Jump_in_the_air','Jump_landing'].map(async name=>(await fetch('assets/'+name+'-v42.json')).json()));
 function makeRunningJumpClip(){
  const times=[];for(let t=0;t<JUMP_DURATION;t+=1/60)times.push(t);times.push(JUMP_DURATION);
  const roots=jumpDonors.map(d=>new T.VectorKeyframeTrack('jump.root',d.times,d.root.flat()).createInterpolant());
  const base=Array.from(roots[0].evaluate(0));
- // Crouch and drive up; hold tucked leg pose near apex; blend into
- // the author's airborne pose, then absorb landing with both knees.
+ // Skip the donor's initial pose reset. Push off before the knees tuck,
+ // open out on descent, then give the landing bend time to absorb impact.
  function sample(t){
-  if(t<=.37)return [0,T.MathUtils.lerp(0,.36,t/.37),0,0,0];
-  if(t<=.63)return [0,T.MathUtils.lerp(.36,.62,(t-.37)/.26),1,Math.min(.2,(t-.37)*.75),T.MathUtils.smoothstep(t,.37,.63)];
-  if(t<=JUMP_LAND)return [1,.2+(t-.63)*.6,2,0,T.MathUtils.smoothstep(t,.72,JUMP_LAND)];
-  return [2,Math.min(jumpDonors[2].duration,(t-JUMP_LAND)*2.95),2,0,0];
+  const f=(t-JUMP_LIFT)/JUMP_FLIGHT;
+  if(f<=0)return [0,T.MathUtils.lerp(.07,.12,t/JUMP_LIFT),0,0,0];
+  if(f<=.6){
+   const tuck=.12+f*.86,air=Math.max(0,f-.24)*1.5;
+   return [0,tuck,1,air,T.MathUtils.smoothstep(f,.24,.6)];
+  }
+  if(f<=1)return [1,(f-.24)*1.5,2,0,T.MathUtils.smoothstep(f,.64,1)];
+  const recovery=(t-JUMP_LAND)/(JUMP_DURATION-JUMP_LAND);
+  const landing=recovery<.25?recovery*.72:T.MathUtils.lerp(.18,.95,(recovery-.25)/.75);
+  return [2,landing,2,0,0];
  }
  const tracks=[];
  for(const bone of skeleton.bones){
   const qs=jumpDonors.map(d=>{const q=d.quaternions[bone.name]||d.quaternions[bone.name.replace('mixamorig','mixamorig:')];if(!q)throw Error('Missing jump joint '+bone.name);return new T.QuaternionKeyframeTrack(bone.name+'.quaternion',d.times,q.flat()).createInterpolant()});
   tracks.push(new T.QuaternionKeyframeTrack(bone.name+'.quaternion',times,times.flatMap(t=>{const [i,x,j,y,w]=sample(t);const q=new T.Quaternion().fromArray(qs[i].evaluate(x));if(w>0)q.slerp(new T.Quaternion().fromArray(qs[j].evaluate(y)),w);return q.toArray()})));
-  tracks.push(new T.VectorKeyframeTrack(bone.name+'.position',times,times.flatMap(t=>{if(bone!==hipBone)return bone.position.toArray();const [i,x,j,y,w]=sample(t);const v=new T.Vector3().fromArray(roots[i].evaluate(x));if(w>0)v.lerp(new T.Vector3().fromArray(roots[j].evaluate(y)),w);v.x=base[0];v.z=base[2];return v.toArray()})));
+  tracks.push(new T.VectorKeyframeTrack(bone.name+'.position',times,times.flatMap(t=>{
+   if(bone!==hipBone)return bone.position.toArray();
+   const [i,x,j,y,w]=sample(t);
+   const v=new T.Vector3().fromArray(roots[i].evaluate(x));
+   if(w>0)v.lerp(new T.Vector3().fromArray(roots[j].evaluate(y)),w);
+   // Lower the hips into the supporting leg before pushing off.
+   const load=T.MathUtils.smoothstep(t,0,JUMP_LIFT*.65);
+   const release=T.MathUtils.smoothstep(t,JUMP_LIFT*.65,JUMP_LIFT+.06);
+   return [base[0],v.y-.1*load*(1-release),base[2]]
+  })));
   tracks.push(new T.VectorKeyframeTrack(bone.name+'.scale',times,times.flatMap(()=>bone.scale.toArray())));
  }return new T.AnimationClip('Running_Jump',JUMP_DURATION,tracks)
 }
@@ -859,8 +876,22 @@ function beginTraverse(vault=null){
  if(arena.result)return false;
  if(mode!=='hero'||combat.phase!=='idle'||shot)return false;
  const start=walkPos.clone(),direction=vault?vault.direction:headingFromInput(),end=vault?vault.end.clone():start.clone();
- // Three times the actual V12 travel (walk 1.6, jog 2.4, sprint 3.0), with unchanged terrain guards.
- if(!vault&&direction){const samples=stick.stage==='sprint'?45:stick.stage==='jog'?36:24;for(let i=1;i<=samples;i++){const next=start.clone().addScaledVector(direction,i*.2);if(Math.abs(next.x)>245||Math.abs(next.z)>245)break;next.y=fy(next.x,next.z);if(Math.abs(next.y-start.y)>.62)break;end.copy(next)}}
+ if(!vault&&direction){
+  const input=movementInput();
+  let stage=speedName;
+  if(input.analog){
+   stage='walk';
+   if(isJogInput(Math.hypot(input.x,input.z)))stage=stick.stage==='sprint'?'sprint':'jog';
+  }
+  const distance=jumpDistance[stage],samples=Math.ceil(distance/.2);
+  for(let i=1;i<=samples;i++){
+   const next=start.clone().addScaledVector(direction,distance*i/samples);
+   if(Math.abs(next.x)>245||Math.abs(next.z)>245)break;
+   next.y=fy(next.x,next.z);
+   if(Math.abs(next.y-start.y)>.62)break;
+   end.copy(next)
+  }
+ }
  const endFace=direction?Math.atan2(direction.x,direction.z):face;
  const duration=vault?1.39:JUMP_DURATION;
  const enemyHeight=enemyLookPoint.y-fy(enemyLookPoint.x,enemyLookPoint.z);
@@ -868,7 +899,7 @@ function beginTraverse(vault=null){
  const jumpRise=vault?Math.max(2.15,enemyHeight+0.25-2.90):JUMP_RISE;
  combat.traversal={start,end,fromFace:face,deltaFace:angleDelta(endFace,face),duration,jumpRise,age:0,vault,clearanceOffset:0,handError:null};
  if(vault){combat.vaults++;changePhase('vault')}else{combat.jumps++;changePhase('jump')}
- const clip=vault?vaultClip:runningJumpClip;const a=startSinglePose(clip.name,true,.13);a.setEffectiveTimeScale(clip.duration/duration);
+ const clip=vault?vaultClip:runningJumpClip;const a=startSinglePose(clip.name,true,vault ? .13 : .08);a.setEffectiveTimeScale(clip.duration/duration);
  return true
 }
 function beginAirSlam(){
@@ -1017,6 +1048,7 @@ for(const b of document.querySelectorAll('[data-speed]'))b.onclick=()=>{speedNam
 const analogZone=$('analogZone'),analog=$('analog'),knob=$('knob');
 const stick={id:null,x:0,z:0,cx:0,cy:0,r:48,time:0,stage:'idle'};
 const dead=.12,jogOn=.86,jogOff=.78;
+function isJogInput(raw){return raw>=((stick.stage==='jog'||stick.stage==='sprint')?jogOff:jogOn)}
 // Standard Bluetooth/USB gamepad via Android WebView's Gamepad API. Touch has
 // priority. Nothing changes for players without a connected controller.
 const padInput={active:false,x:0,z:0,index:-1,prev:[],armed:false,bowOwned:false};
@@ -1086,8 +1118,8 @@ function poseBowFeet(){
 function moveMode(dt,elapsed=dt){let {x,z,analog:usingAnalog}=movementInput();
  let analogStrength=1,chosen=speedTable[speedName];if(usingAnalog){
   const raw=Math.hypot(x,z);if(raw<=dead){x=z=0;stick.time=0;stick.stage='idle';analogStrength=0}
-  else {x/=raw;z/=raw;const threshold=(stick.stage==='jog'||stick.stage==='sprint')?jogOff:jogOn;
-   if(raw>=threshold){stick.time=shot?0:stick.time+elapsed;stick.stage=stick.time+1e-8>=2?'sprint':'jog';analogStrength=1}
+  else {x/=raw;z/=raw;
+   if(isJogInput(raw)){stick.time=shot?0:stick.time+elapsed;stick.stage=stick.time+1e-8>=2?'sprint':'jog';analogStrength=1}
    else {stick.stage='walk';stick.time=0;analogStrength=T.MathUtils.clamp((raw-dead)/(jogOn-dead),.15,1)}
    chosen=speedTable[stick.stage]||speedTable.walk}
  }else{stick.time=0;stick.stage='idle'}

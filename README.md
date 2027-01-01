@@ -1,6 +1,6 @@
 # Veer – Android action game
 
-Current source: V42. The game includes the four-hit sword combo, heavy charged slash, aerial ground pound and new grounded low jump. The original character, enemy, weapons and arena assets are preserved.
+Current source: V42. The game includes the four-hit sword combo, heavy charged slash, aerial ground pound and a higher jump with speed-based travel (walk 5.8, jog 8.8, sprint 11.2 world units on clear terrain). The original character, enemy, weapons and arena assets are preserved.
 
 ## Build
 
