@@ -1,0 +1,7 @@
+# V43 heavy combo review
+
+- Branch-only test build, based on main d6faea4. Normal sword and arrow button positions are identical to the previous version. Dodge occupies old jump position; jump above arrow, heavy above normal sword.
+- Heavy Sword Combo: four separately buffered taps on its own profile, authored 4.3-second user-provided motion, exact 34-bone retarget, body and original assets preserved. Hit feedback and damage are independent of the normal attack profile; cross-type taps do not advance the other combo. Future mixed combo routes can explicitly choose profiles.
+- Optimize normal and heavy body-hit checks: exact deformed vertex caching within each ray batch; conservative torso box reject; angle-sorted candidates stop at first valid winner. No model, texture, resolution or reach downgrade. Normal collision comparison on cloud test: near worst ray time 74.4 to 13.1 ms; edge 187 to 10.5 ms, exact hit coordinates and times identical. 153,000 to 4,093 near skin evaluations. Phone FPS still requires physical test.
+- Combo particles use fewer, larger low-detail drops and dust sprites, with a neutral droplet texture for clearer red; other effects preserved.
+- Browser tests: one through four heavy taps matched 1–4 hits at near range, 4 hits at 5.5 range, far target misses (30 and 60 FPS); normal/heavy input independent; dodge cancellation, gameplay regression suite, original charge and aerial tests passed. Separate temporary CI signer; original signed app is unaffected.

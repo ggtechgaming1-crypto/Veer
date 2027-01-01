@@ -16,13 +16,15 @@ cp android/AndroidManifest.xml "$BUILD/AndroidManifest.xml"
 if [[ -n "${VEER_KEYSTORE:-}" ]];then
  : "${VEER_KEY_PASSWORD_FILE:?Set private password-file path}"
  KEY="$VEER_KEYSTORE";PASS="file:$VEER_KEY_PASSWORD_FILE";ALIAS="${VEER_KEY_ALIAS:-veerpreview}"
- APK="dist/Kingdom-Veer-V42.apk"
+ APK="dist/Kingdom-Veer-V43.apk"
 else
- sed -i 's/package="com.ggtech.kingdom.previewx"/package="com.ggtech.kingdom.previewx.ci"/' "$BUILD/AndroidManifest.xml"
- sed -i 's/Kingdom Veer Combat Test V42/Kingdom Veer CI Test V42/' "$BUILD/res/values/strings.xml"
+ suffix="${VEER_CI_SUFFIX:-ci}"
+ [[ "$suffix" =~ ^ci(\.[a-z0-9]+)*$ ]] || { echo "Invalid CI package suffix"; exit 1; }
+ sed -i "s/package=\"com.ggtech.kingdom.previewx\"/package=\"com.ggtech.kingdom.previewx.$suffix\"/" "$BUILD/AndroidManifest.xml"
+ sed -i "s/Kingdom Veer Combat Test V43/${VEER_CI_LABEL:-Kingdom Veer CI Test V43}/" "$BUILD/res/values/strings.xml"
  KEY="$BUILD/ci-debug.p12";PASS=pass:android;ALIAS=androiddebugkey
  keytool -genkeypair -storetype PKCS12 -keystore "$KEY" -storepass android -keypass android -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=Veer disposable CI test,O=GGTECH,C=IN' >/dev/null 2>&1
- APK="dist/Kingdom-Veer-CI-V42.apk"
+ APK="dist/Kingdom-Veer-CI-V43.apk"
 fi
 mapfile -t sources < <(find android/src -name '*.java' -type f | sort)
 javac -source 8 -target 8 -bootclasspath "$JAR" -d "$BUILD/classes" "${sources[@]}"

@@ -1,6 +1,6 @@
 # Veer – Android action game
 
-Current source: V42. The game includes the four-hit sword combo, heavy charged slash, aerial ground pound and separate standing and running jumps with a 3.075-unit rise and speed-based travel (walk 5.8, jog 8.8, sprint 11.2 world units on clear terrain). The original character, enemy, weapons and arena assets are preserved.
+Current source: V43 heavy-combo review. The game includes the four-hit sword combo, heavy charged slash, aerial ground pound and separate standing and running jumps with a 3.075-unit rise and speed-based travel (walk 5.8, jog 8.8, sprint 11.2 world units on clear terrain). The original character, enemy, weapons and arena assets are preserved. The heavy attack button has an independent four-tap combo, and the existing normal combo, charge and aerial attack remain separate. The review APK uses `com.ggtech.kingdom.previewx.ci.heavyreview` so it can be tested alongside the previous CI and original signed games.
 
 ## Build
 

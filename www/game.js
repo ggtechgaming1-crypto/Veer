@@ -260,6 +260,22 @@ function makeGroundCombo(){
 const groundComboOriginal=makeGroundCombo(),groundComboRuntime=groundComboOriginal.clone(),groundRootTrack=groundComboOriginal.tracks.find(t=>/Hips\.position$/.test(t.name)),groundComboRoot=groundRootTrack.createInterpolant(),groundRootRuntime=groundComboRuntime.tracks.find(t=>/Hips\.position$/.test(t.name));
 const importedRootStart=Array.from(groundComboRoot.evaluate(0));
 for(let i=0;i<groundRootRuntime.values.length;i+=3){groundRootRuntime.values[i]=importedRootStart[0];groundRootRuntime.values[i+2]=importedRootStart[2]}
+// Independent Heavy button profile. Keep each donor's motion/clock isolated,
+// so future mixed normal-heavy sequences can specify explicit transition routes.
+const heavyComboDonor=await(await fetch('assets/imported-heavy-combo-review.json')).json();
+const heavyComboGrip=new T.Quaternion().fromArray(heavyComboDonor.grip);
+const heavyComboMarks=[.465,1.1166667,1.78,2.58].map(time=>({time}));
+const heavyComboEnds=[.80,1.48,2.18,heavyComboDonor.duration];
+function makeHeavyCombo(){
+ const times=heavyComboDonor.times,base=heavyComboDonor.root[0],tracks=[];
+ for(const bone of skeleton.bones){const qs=heavyComboDonor.quaternions[bone.name]||heavyComboDonor.quaternions[bone.name.replace('mixamorig','mixamorig:')];if(!qs)throw Error('Missing heavy combo bone '+bone.name);
+  tracks.push(new T.QuaternionKeyframeTrack(bone.name+'.quaternion',times,qs.flat()));
+  tracks.push(new T.VectorKeyframeTrack(bone.name+'.position',times,bone===hipBone?heavyComboDonor.root.flatMap(r=>[base[0],r[1],base[2]]):times.flatMap(()=>bone.position.toArray())));
+  tracks.push(new T.VectorKeyframeTrack(bone.name+'.scale',times,times.flatMap(()=>bone.scale.toArray())));
+ }
+ return new T.AnimationClip('Heavy_Sword_Combo',heavyComboDonor.duration,tracks);
+}
+const heavyComboClip=makeHeavyCombo(),heavyComboRoot=new T.VectorKeyframeTrack('heavy.combo.root',heavyComboDonor.times,heavyComboDonor.root.flat()).createInterpolant();
 // Only the lower spine quaternion is altered in runtime copies of these two clips.
 // All original arm/leg/head/hip tracks, translations, scales, key times and duration are unchanged.
 function waistLeanRuntime(name,degrees){
@@ -444,7 +460,7 @@ parryClip.duration=1.45;
 const actions=new Map([...clips].map(([name,c])=>[name,mixer.clipAction(abdomenBendRuntime(name==='Running'?jogRuntime:name==='RunFast'?sprintRuntime:c))]));
 actions.set(parryClip.name,mixer.clipAction(parryClip));
 for(const [name,d] of dodgeMoves)actions.set(name,mixer.clipAction(d.clip));
-actions.set('Balanced_Sword_Combo',mixer.clipAction(abdomenBendRuntime(comboRuntime)));actions.set('Ground_Sword_Combo',mixer.clipAction(groundComboRuntime));actions.set('Bow_Front_DrawHold',mixer.clipAction(abdomenBendRuntime(frontBowClip)));actions.set('Traversal_Leap',mixer.clipAction(abdomenBendRuntime(traverseClip)));for(const clip of [jumps.standing,jumps.running])actions.set(clip.name,mixer.clipAction(clip));actions.set('Air_Sword_Slam',mixer.clipAction(airSlamClip));actions.set('Sword_Charge_Hold',mixer.clipAction(chargeHoldClip));actions.set('Sword_Charge_Release',mixer.clipAction(chargeReleaseClip));actions.set('Vault_Reach_Leap',mixer.clipAction(abdomenBendRuntime(vaultClip)));
+actions.set('Balanced_Sword_Combo',mixer.clipAction(abdomenBendRuntime(comboRuntime)));actions.set('Ground_Sword_Combo',mixer.clipAction(groundComboRuntime));actions.set('Heavy_Sword_Combo',mixer.clipAction(heavyComboClip));actions.set('Bow_Front_DrawHold',mixer.clipAction(abdomenBendRuntime(frontBowClip)));actions.set('Traversal_Leap',mixer.clipAction(abdomenBendRuntime(traverseClip)));for(const clip of [jumps.standing,jumps.running])actions.set(clip.name,mixer.clipAction(clip));actions.set('Air_Sword_Slam',mixer.clipAction(airSlamClip));actions.set('Sword_Charge_Hold',mixer.clipAction(chargeHoldClip));actions.set('Sword_Charge_Release',mixer.clipAction(chargeReleaseClip));actions.set('Vault_Reach_Leap',mixer.clipAction(abdomenBendRuntime(vaultClip)));
 
 // Snapshot rendered bone transforms BEFORE retiring the previous action.
 // Interpolate that single frozen pose into a single running clip; no stale action can contribute frames.
@@ -489,12 +505,14 @@ function planBowTurn(finalYaw){
  combat.headPlan={fromYaw:firstYaw,delta:headDelta,fromPitch:firstPitch,toPitch:goalPitch,yaw:firstYaw,pitch:firstPitch};
 }
 const swordStageEnds=[.48,.99,GROUND_STAGE3,GROUND_END],swordChainWindow=.38;
+const comboProfiles={normal:{clip:'Ground_Sword_Combo',ends:swordStageEnds,marks:importedMarks,root:groundComboRoot,grip:importedGrip},heavy:{clip:'Heavy_Sword_Combo',ends:heavyComboEnds,marks:heavyComboMarks,root:heavyComboRoot,grip:heavyComboGrip}};
+const activeCombo=()=>comboProfiles[combat.comboKind||'normal'];
 let comboLink=null;
 let swordPress=null;
-const combat={chargeT:0,chargeDt:0,chargeAmount:0,chargeStrikePower:0,chargeHeading:null,chargeFreeze:0,chargeSlams:0,chargeHits:0,chargeWhoosh:false,chargeHit:false,chargeReady:false,airSlams:0,airDt:0,comboStage:0,comboTaps:0,comboWait:0,comboHeading:null,comboDt:0,comboFreeze:0,comboFlourish:0,comboImpact:false,swordSlams:0,swordSounds:0,slashSounds:0,swordAreaHits:0,traversal:null,vaultCooldown:0,jumps:0,vaults:0,headPlan:null,bodyTurn:null,impacts:0,hitSounds:0,hitFX:[],phase:'idle',held:false,age:0,holdAge:0,releaseRequested:false,queued:false,slow:1,focus:0,cameraFocus:0,cameraHoldRemaining:0,shots:0,aimStart:new T.Vector3(),aimDirection:new T.Vector3(0,0,-1),flights:[],comboT:0,locked:false,lookWeight:0,frontReady:false,charge:0,autoTurn:null};
+const combat={chargeT:0,chargeDt:0,chargeAmount:0,chargeStrikePower:0,chargeHeading:null,chargeFreeze:0,chargeSlams:0,chargeHits:0,chargeWhoosh:false,chargeHit:false,chargeReady:false,airSlams:0,airDt:0,comboKind:null,comboStage:0,comboTaps:0,comboWait:0,comboHeading:null,comboDt:0,comboFreeze:0,comboFlourish:0,comboImpact:false,swordSlams:0,swordSounds:0,slashSounds:0,swordAreaHits:0,traversal:null,vaultCooldown:0,jumps:0,vaults:0,headPlan:null,bodyTurn:null,impacts:0,hitSounds:0,hitFX:[],phase:'idle',held:false,age:0,holdAge:0,releaseRequested:false,queued:false,slow:1,focus:0,cameraFocus:0,cameraHoldRemaining:0,shots:0,aimStart:new T.Vector3(),aimDirection:new T.Vector3(0,0,-1),flights:[],comboT:0,locked:false,lookWeight:0,frontReady:false,charge:0,autoTurn:null};
 const focusFX=$('bowFocus'),reticle=$('aimDot');
 function changePhase(phase){combat.phase=phase;combat.age=0}
-function cancelCombat(preserveBowCamera=false){combat.groundFinisherFeet=null;combat.slamFrozenPose=null;comboLink=null;swordPress=null;combat.chargeAmount=0;combat.chargeFreeze=0;combat.chargeHeading=null;combat.held=false;combat.releaseRequested=false;combat.queued=false;combat.phase='idle';combat.locked=false;combat.lookWeight=0;combat.frontReady=false;combat.autoTurn=null;combat.bodyTurn=null;combat.headPlan=null;combat.comboHeading=null;combat.comboStage=0;combat.comboTaps=0;combat.comboWait=0;combat.comboFreeze=0;combat.comboFlourish=0;combat.traversal=null;combat.dodge=null;combat.vaultCooldown=0;combat.charge=0;arrowTipGlow.visible=false;poseTransition=null;combat.age=0;combat.holdAge=0;combat.slow=1;combat.focus=0;if(!preserveBowCamera){combat.cameraFocus=0;combat.cameraHoldRemaining=0}focusFX.style.opacity=0;reticle.hidden=true}
+function cancelCombat(preserveBowCamera=false){combat.groundFinisherFeet=null;combat.slamFrozenPose=null;comboLink=null;swordPress=null;combat.chargeAmount=0;combat.chargeFreeze=0;combat.chargeHeading=null;combat.held=false;combat.releaseRequested=false;combat.queued=false;combat.phase='idle';combat.locked=false;combat.lookWeight=0;combat.frontReady=false;combat.autoTurn=null;combat.bodyTurn=null;combat.headPlan=null;combat.comboHeading=null;combat.comboKind=null;combat.comboStage=0;combat.comboTaps=0;combat.comboWait=0;combat.comboFreeze=0;combat.comboFlourish=0;combat.traversal=null;combat.dodge=null;combat.vaultCooldown=0;combat.charge=0;arrowTipGlow.visible=false;poseTransition=null;combat.age=0;combat.holdAge=0;combat.slow=1;combat.focus=0;if(!preserveBowCamera){combat.cameraFocus=0;combat.cameraHoldRemaining=0}focusFX.style.opacity=0;reticle.hidden=true}
 function swordPressStart(id){
  if(arena.result)return;
  selectedProp='sword';if(mode!=='hero')modeTo('hero');
@@ -528,16 +546,18 @@ function releaseSwordCharge(){
  const target=assistedMeleeHeading(combat.chargeHeading.target);changePhase('swordCharged');combat.chargeHeading={from:face,target,delta:angleDelta(target,face)};swordFX.sweepHits=0;swordFX.sweepPrev=null;combat.chargeContactStops=0;swordFX.arcTrail.length=0;swordFX.trail.length=0;
  startSinglePose('Sword_Charge_Release',true,.12)
 }
-function beginSword(){
+function beginSword(){beginCombo('normal')}
+function beginHeavyCombo(){selectedProp='sword';if(mode!=='hero')modeTo('hero');beginCombo('heavy')}
+function beginCombo(kind){
  if(arena.result)return;
- if(combat.phase==='jump'&&combat.traversal){if(combat.traversal.age<JUMP_LAND){beginAirSlam();return}combat.traversal=null;changePhase('idle')}
- if(combat.phase==='combo'){combat.comboTaps=Math.min(4,combat.comboTaps+1);return}if(combat.phase!=='idle')return;
- const link=comboLink;comboLink=null;
- changePhase('combo');combat.comboStage=link?.stage||1;combat.comboTaps=combat.comboStage;combat.comboWait=0;combat.comboT=swordStageEnds[combat.comboStage-2]||0;combat.comboDt=0;combat.comboFreeze=0;combat.comboImpact=false;combat.comboFlourish=0;
+ if(combat.phase==='jump'&&combat.traversal){if(kind!=='normal')return;if(combat.traversal.age<JUMP_LAND){beginAirSlam();return}combat.traversal=null;changePhase('idle')}
+ if(combat.phase==='combo'){if(combat.comboKind===kind)combat.comboTaps=Math.min(4,combat.comboTaps+1);return}if(combat.phase!=='idle')return;
+ const link=comboLink?.kind===kind?comboLink:null;comboLink=null;swordPress=null;const profile=comboProfiles[kind];
+ changePhase('combo');combat.comboKind=kind;combat.comboStage=link?.stage||1;combat.comboTaps=combat.comboStage;combat.comboWait=0;combat.comboT=profile.ends[combat.comboStage-2]||0;combat.comboDt=0;combat.comboFreeze=0;combat.comboImpact=false;combat.comboFlourish=0;
  combat.comboHeading=makeComboHeading(combat.comboT);swordFX.slashes=link?.slashes||0;swordFX.trail.length=0;swordFX.arcTrail.length=0;swordFX.sweepPrev=null;swordFX.sweepHits=link?.hits||0;unlockHitAudio();
  if(!link)combat.comboSerial=(combat.comboSerial||0)+1;
  if(combat.comboStage===4)captureGroundFinisherFeet();
- const action=startSinglePose('Ground_Sword_Combo',true,link?.stage?.valueOf()>=2?.085:.125);importedTrailHistory.length=0;importedTrailSerial=combat.comboSerial;action.time=combat.comboT;
+ const action=startSinglePose(profile.clip,true,link?.stage?.valueOf()>=2?.085:.125);importedTrailHistory.length=0;importedTrailSerial=combat.comboSerial;action.time=combat.comboT;
 
 }
 function beginBow(){if(arena.result||combat.phase!=='idle')return;combat.held=true;combat.holdAge=0;combat.bowLevel3Ready=false;combat.releaseRequested=false;combat.frontReady=false;combat.charge=0;changePhase('draw');combat.locked=!arena.result&&walkPos.distanceTo(enemyAimPoint)<45;
@@ -593,8 +613,21 @@ function removeArrow3(f){if(!f)return;scene.remove(f.mesh);f.mesh.traverse(o=>{i
 // V33: test the visible skinned demon surface, not only a generous sphere.
 // Broad phase stays cheap; triangle raycast runs only on the near-target segment.
 const arrow3Ray=new T.Raycaster(),arrow3Meshes=[];enemy.traverse(o=>{if(o.isSkinnedMesh)arrow3Meshes.push(o)});
+// Reuse exact deformed surface vertices throughout one combo contact query.
+// The render meshes, textures and all original hit geometry remain unchanged.
+// A batch is invalidated when the contact query ends; no stale pose crosses frames.
+let comboRayEpoch=0,comboRayActive=false;
+for(const mesh of arrow3Meshes){
+ const positions=mesh.geometry.attributes.position,count=positions.count;
+ const xyz=new Float64Array(count*3),seen=new Uint32Array(count),original=mesh.getVertexPosition;
+ mesh.getVertexPosition=function(index,target){
+  if(!comboRayActive)return original.call(this,index,target);
+  const k=index*3;if(seen[index]!==comboRayEpoch){original.call(this,index,target);target.toArray(xyz,k);seen[index]=comboRayEpoch;}else target.fromArray(xyz,k);
+  return target;
+ };
+}
 function arrow3SurfaceHit(origin,dir,length){
- enemy.updateMatrixWorld(true);
+ if(!comboRayActive)enemy.updateMatrixWorld(true);
  arrow3Ray.set(origin,dir);arrow3Ray.near=0;arrow3Ray.far=length+.002;
  return arrow3Ray.intersectObjects(arrow3Meshes,false)[0]||null;
 }
@@ -1006,7 +1039,7 @@ function releaseBow(){if(!combat.held)return;unlockHitAudio();combat.held=false;
 function launchVisual(){if(combat.phase==='release')return;const flight=legacy.arrow.clone(true);flight.visible=true;flight.position.copy(combat.aimStart);flight.quaternion.setFromUnitVectors(new T.Vector3(0,0,-1),combat.aimDirection);scene.add(flight);const f={mesh:flight,direction:combat.aimDirection.clone(),age:0,travel:0,origin:combat.aimStart.clone(),power:arena.mode==='duel'?.6+.4*T.MathUtils.smoothstep(combat.holdAge,.24,1.55):1,level3:combat.holdAge>=BOW3_HOLD-1e-6};if(f.level3){f.coil=decorateArrow3(flight);arrow3Stats.shots++;arrow3Follow=f}combat.flights.push(f);combat.shots++;combat.cameraHoldRemaining=1;legacy.arrow.visible=false;arrowTipGlow.visible=false;hideBowSolar();changePhase('release');combat.autoTurn=null;startSinglePose('Archery_Shot_3',true,.20)}
 function finishCombat(){cancelCombat(combat.phase==='release');startSinglePose('Idle',false,.18)}
 function finishComboBeat(){
- const stage=combat.comboStage,link={stage:stage+1,remaining:swordChainWindow,heading:combat.comboHeading,slashes:swordFX.slashes,hits:swordFX.sweepHits};
+ const stage=combat.comboStage,link={kind:combat.comboKind,stage:stage+1,remaining:swordChainWindow,heading:combat.comboHeading,slashes:swordFX.slashes,hits:swordFX.sweepHits};
  const input=movementInput();finishCombat();
  if(stage<4&&Math.hypot(input.x,input.z)<=dead)comboLink=link;
 }
@@ -1056,18 +1089,19 @@ function combatTick(dt,elapsed){
    if(!combat.bodyTurn){const desired=wyaw+Math.PI-1.648;const d=angleDelta(desired,face);face+=T.MathUtils.clamp(d*(1-Math.exp(-dt*4.6)),-dt*2.7,dt*2.7);} 
  }
  if(combat.phase==='combo'&&groundComboRoot){
+   const profile=activeCombo(),ends=profile.ends,root=profile.root;
    const frozen=Math.min(dt,combat.comboFreeze);combat.comboFreeze=Math.max(0,combat.comboFreeze-dt);combat.comboDt=dt-frozen;
    const old=combat.comboT,heading=combat.comboHeading;
    // Each input unlocks exactly one authored section. Buffer rapid taps, or
    // hold the end pose briefly to allow a deliberate next tap; no auto combo.
-   if(combat.comboStage<4&&old>=swordStageEnds[combat.comboStage-1]-1e-6){
+   if(combat.comboStage<4&&old>=ends[combat.comboStage-1]-1e-6){
      if(combat.comboTaps>combat.comboStage){combat.comboStage++;combat.comboWait=0;if(combat.comboStage===4)captureGroundFinisherFeet()}
      else{finishComboBeat();return}
    }
-   const next=advanceGroundClock(old,combat.comboDt,swordStageEnds[combat.comboStage-1],combat.comboStage);
+   const next=advanceGroundClock(old,combat.comboDt,ends[combat.comboStage-1],combat.comboStage);
    combat.comboDt=next-old;
    refreshComboAim(heading,old,next,combat.comboDt);
-   const a=Array.from(groundComboRoot.evaluate(old)),b=groundComboRoot.evaluate(next),v=new T.Vector3(b[0]-a[0],0,b[2]-a[2]).multiplyScalar(CHARACTER_SCALE).applyAxisAngle(upAxis,heading?.target??face);
+   const a=Array.from(root.evaluate(old)),b=root.evaluate(next),v=new T.Vector3(b[0]-a[0],0,b[2]-a[2]).multiplyScalar(CHARACTER_SCALE).applyAxisAngle(upAxis,heading?.target??face);
    // Preserve the authored travel, stopping before the characters occupy the same space.
    const towards=enemyAimPoint.clone().sub(walkPos).setY(0),distance=towards.length();if(distance>1e-5&&v.dot(towards)>0){const dir=towards.clone().normalize(),along=v.dot(dir),allowed=Math.max(0,distance-2.10);if(along>allowed)v.addScaledVector(dir,allowed-along)}
    tryStep(v.x,0);tryStep(0,v.z);combat.comboT=next;
@@ -1096,6 +1130,7 @@ function afterPose(){
 }
 function previewMotion(name){shot=false;return switchAnim(name,true)}
 $('swordTest').onclick=()=>{selectedProp='sword';if(mode!=='hero')modeTo('hero');beginSword()};$('bowTest').onclick=()=>{selectedProp='bow';if(mode!=='hero')modeTo('hero');beginBow();releaseBow()};
+$('heavyTest').onclick=()=>beginHeavyCombo();
 $('jumpTest').onclick=()=>{if(mode!=='hero')modeTo('hero');beginTraverse()};
 $('dodgeTest').onclick=()=>{if(mode!=='hero')modeTo('hero');beginDodge()};
 $('motionPlay').onclick=()=>{if(mode!=='hero')modeTo('hero');previewMotion(motionSelect.value)}
@@ -1255,6 +1290,12 @@ function rotateSwordWrist(desired,weight,maxAngle=1.48){
 const redCanvas=document.createElement('canvas');redCanvas.width=redCanvas.height=32;
 const rc=redCanvas.getContext('2d');rc.fillStyle='#9f2026';rc.beginPath();rc.ellipse(16,16,5,10,.4,0,Math.PI*2);rc.fill();
 const redTex=new T.CanvasTexture(redCanvas);
+// A neutral low-detail droplet texture avoids multiplying two dark red colors.
+// The actual combo uses fewer, larger, more visible drops, not extra geometry.
+const comboBloodCanvas=document.createElement('canvas');comboBloodCanvas.width=comboBloodCanvas.height=16;
+const cb=comboBloodCanvas.getContext('2d');cb.fillStyle='#fff';cb.beginPath();cb.ellipse(8,8,3.7,6.5,.4,0,Math.PI*2);cb.fill();
+const comboBloodTex=new T.CanvasTexture(comboBloodCanvas);
+
 function emitSwordBlood(point,count,heavy=false,strength=1){
  const positions=new Float32Array(count*3),vel=[];
  const geo=new T.BufferGeometry();geo.setAttribute('position',new T.BufferAttribute(positions,3));
@@ -1480,7 +1521,7 @@ function clearImportedTrail(){importedTrailMesh.visible=false;importedTrailHisto
 function importedTrail(t,origin,tip){
  if(importedTrailSerial!==combat.comboSerial){clearImportedTrail();importedTrailSerial=combat.comboSerial}
  importedTrailHistory.push({t,origin:origin.clone(),tip:tip.clone()});while(importedTrailHistory.length&&importedTrailHistory[0].t<t-.135)importedTrailHistory.shift();
- const marks=[.25,.735,1.25,1.5666667],near=marks.find(h=>t>=h-.13&&t<h+.17);
+ const marks=combat.comboKind==='heavy'?heavyComboMarks.map(h=>h.time):[.25,.735,1.25,1.5666667],near=marks.find(h=>t>=h-.13&&t<h+.17);
  if(near===undefined||importedTrailHistory.length<2){importedTrailMesh.visible=false;return}
  const rows=importedTrailHistory,first=rows[0].t,last=rows.at(-1).t,n=16;
  for(let j=0;j<n;j++){const u=j/(n-1),tt=T.MathUtils.lerp(first,last,u);let i=0;while(i<rows.length-2&&tt>rows[i+1].t)i++;const A=rows[i],B=rows[i+1],f=T.MathUtils.clamp((tt-A.t)/Math.max(.0001,B.t-A.t),0,1),o=A.origin.clone().lerp(B.origin,f),v=A.tip.clone().lerp(B.tip,f).sub(o),center=o.clone().addScaledVector(v,.92),w=.24*Math.pow(Math.sin(Math.PI*u),.55)+.012;
@@ -1488,34 +1529,46 @@ function importedTrail(t,origin,tip){
  }
  importedTrailGeo.attributes.position.needsUpdate=importedTrailGeo.attributes.uv.needsUpdate=true;importedTrailGeo.setDrawRange(0,90);importedTrailMat.uniforms.fade.value=1-T.MathUtils.smoothstep(t,near+.04,near+.17);importedTrailMesh.visible=true
 }
-function importedDust(point){
- const list=[];for(let k=0;k<16;k++){const a=k*2.399963,o=new T.Sprite(new T.SpriteMaterial({map:dustTex,color:0xb59b7e,transparent:true,opacity:0,depthWrite:false,toneMapped:false}));o.position.copy(point);scene.add(o);list.push({o,a,k})}
- importedDustBursts.push({point:point.clone(),list,age:0});
+function importedDust(point,combo=false){
+ const list=[],material=new T.SpriteMaterial({map:dustTex,color:0xb59b7e,transparent:true,opacity:0,depthWrite:false,toneMapped:false});for(let k=0;k<(combo?10:16);k++){const a=k*2.399963,o=new T.Sprite(material);o.position.copy(point);scene.add(o);list.push({o,a,k})}
+ importedDustBursts.push({point:point.clone(),list,age:0,combo,material});
 }
 function updateImportedDust(dt){
  for(let i=importedDustBursts.length-1;i>=0;i--){const burst=importedDustBursts[i];burst.age+=dt;const age=burst.age,u=age/.54;
- for(const {o,a,k} of burst.list){o.position.copy(burst.point).add(new T.Vector3(Math.cos(a)*(.07+(k%4)*.11+age*.85),.10+age*.44,Math.sin(a)*(.07+(k%4)*.11+age*.85)));if(k<4)o.position.y=fy(burst.point.x,burst.point.z)+.22+age*.67;o.material.opacity=.64*Math.min(age/.055,1)*Math.max(0,1-u);o.scale.setScalar(.45+age*1.9)}
- if(u>=1){for(const {o} of burst.list){scene.remove(o);o.material.dispose()}importedDustBursts.splice(i,1)}}
+ for(const {o,a,k} of burst.list){o.position.copy(burst.point).add(new T.Vector3(Math.cos(a)*(.07+(k%4)*.11+age*.85),.10+age*.44,Math.sin(a)*(.07+(k%4)*.11+age*.85)));if(k<4)o.position.y=fy(burst.point.x,burst.point.z)+.22+age*.67;o.material.opacity=(burst.combo?.76:.64)*Math.min(age/.055,1)*Math.max(0,1-u);o.scale.setScalar((.45+age*1.9)*(burst.combo?1.45:1))}
+ if(u>=1){for(const {o} of burst.list)scene.remove(o);burst.material.dispose();importedDustBursts.splice(i,1)}}
 }
-function importedHit(stage,point){const bit=1<<(stage-1);if(swordFX.sweepHits&bit)return false;swordFX.sweepHits|=bit;if(!arenaDamage(stage===4?'slam':stage===3?'slash2':stage===2?'slash2':'slash1'))return false;combat.swordAreaHits++;swordFX.redHits[stage-1]++;emitSwordBlood(point,stage===4?68:48,stage===4,.80);const burst=swordFX.redBursts.at(-1);if(burst){burst.particles.material.size=.125;burst.particles.material.color.setHex(0x941c24)}importedDust(point);playHitSound();playEnemyImpact(stage===4?1.50:1.15);swordFX.shakePower=stage===4?1.0:.70;swordFX.shakeAge=0;combat.comboFreeze=Math.max(combat.comboFreeze,stage===4?.045:.025);
- importedImpactLog.push({stage,t:combat.comboT,point:point.toArray(),hip:enemyBones.find(b=>/Hips$/.test(b.name))?.getWorldPosition(new T.Vector3()).y??0,dist:readArenaInput().distance});return true}
+function importedHit(stage,point){const bit=1<<(stage-1);if(swordFX.sweepHits&bit)return false;swordFX.sweepHits|=bit;const isHeavy=combat.comboKind==='heavy',kind=isHeavy?'heavyCombo'+stage:stage===4?'slam':stage===3?'slash2':stage===2?'slash2':'slash1';if(!arenaDamage(kind))return false;combat.swordAreaHits++;swordFX.redHits[stage-1]++;emitSwordBlood(point,stage===4?50:36,stage===4||isHeavy,isHeavy?1:.80);const burst=swordFX.redBursts.at(-1);if(burst){burst.particles.material.map=comboBloodTex;burst.particles.material.size=stage===4||isHeavy?.32:.28;burst.particles.material.color.setHex(0xab242b);burst.particles.material.needsUpdate=true;const view=cam.position.clone().sub(point).normalize();for(let i=0;i<burst.vel.length;i++)burst.vel[i].multiplyScalar(1.45).addScaledVector(view,.74)}importedDust(point,true);playHitSound();playEnemyImpact(isHeavy?1.55:stage===4?1.50:1.15);swordFX.shakePower=isHeavy?1.2:stage===4?1.0:.70;swordFX.shakeAge=0;combat.comboFreeze=Math.max(combat.comboFreeze,stage===4?.045:.025);
+ importedImpactLog.push({kind:combat.comboKind,stage,t:combat.comboT,point:point.toArray(),hip:enemyBones.find(b=>/Hips$/.test(b.name))?.getWorldPosition(new T.Vector3()).y??0,dist:readArenaInput().distance});return true}
 function importedTorsoHit(origin,tip){
  const input=readArenaInput();if(!input.lineOpen||input.distance>8.5||arena.result)return null;
  const hip=enemyBones.find(b=>/Hips$/.test(b.name))?.getWorldPosition(new T.Vector3())||enemyAimPoint.clone().add(new T.Vector3(0,-1,0)),delta=tip.clone().sub(origin),len=delta.length();if(len<.001)return null;
  function valid(h){return h&&h.point.y>=hip.y+.24&&h.point.y<=enemyLookPoint.y+.07&&Math.hypot(h.point.x-enemyAimPoint.x,h.point.z-enemyAimPoint.z)<1.05}
- const reach=len*IMPORTED_REACH;let hit=arrow3SurfaceHit(origin,delta.clone().normalize(),reach);if(valid(hit))return hit;
- // Tiny assist only within the reach of the real blade. Find an actual torso
- // ray and rotate the wrist by a bounded amount rather than faking contact.
- const desired=[];const toward=enemyAimPoint.clone().sub(origin).setY(0).normalize(),side=new T.Vector3(-toward.z,0,toward.x),currentDir=delta.clone().normalize();
- for(const k of [.23,.40,.60])for(const x of [-.4,-.2,0,.2,.4]){const goal=enemyAimPoint.clone().lerp(hip,k).addScaledVector(side,x),dir=goal.clone().sub(origin).normalize(),angle=dir.angleTo(currentDir);if(angle>.72)continue;const h=arrow3SurfaceHit(origin,dir,reach);if(valid(h))desired.push({dir,angle})}
- desired.sort((a,b)=>a.angle-b.angle);if(!desired.length)return null;
- rotateSwordWrist(desired[0].dir,1,.72);const actualOrigin=swordOrigin(),actualTip=swordTip(),actual=actualTip.clone().sub(actualOrigin);
- const confirmed=arrow3SurfaceHit(actualOrigin,actual.clone().normalize(),actual.length()*IMPORTED_REACH);return valid(confirmed)?confirmed:null
-
+ // This box fully contains every acceptable torso contact. A segment that
+ // misses it cannot pass valid(), so skip triangle work without changing reach.
+ const box=new T.Box3(new T.Vector3(enemyAimPoint.x-1.05,hip.y+.24,enemyAimPoint.z-1.05),new T.Vector3(enemyAimPoint.x+1.05,enemyLookPoint.y+.07,enemyAimPoint.z+1.05)),ray=new T.Ray(),point=new T.Vector3();
+ function possible(o,d,r){if(box.isEmpty())return false;if(box.containsPoint(o))return true;ray.set(o,d);const q=ray.intersectBox(box,point);return !!q&&q.distanceToSquared(o)<=(r+.002)**2}
+ function surface(o,d,r){return possible(o,d,r)?arrow3SurfaceHit(o,d,r):null}
+ const reach=len*IMPORTED_REACH,currentDir=delta.clone().normalize();
+ enemy.updateMatrixWorld(true);comboRayEpoch=(comboRayEpoch+1)>>>0;if(comboRayEpoch===0)comboRayEpoch=1;comboRayActive=true;
+ try{
+  let hit=surface(origin,currentDir,reach);if(valid(hit))return hit;
+  // Original algorithm tested all eligible rays and selected the least-angle
+  // valid one. Sort the same candidates first, and stop at that exact winner.
+  const desired=[],toward=enemyAimPoint.clone().sub(origin).setY(0).normalize(),side=new T.Vector3(-toward.z,0,toward.x);
+  for(const k of [.23,.40,.60])for(const x of [-.4,-.2,0,.2,.4]){const goal=enemyAimPoint.clone().lerp(hip,k).addScaledVector(side,x),dir=goal.clone().sub(origin).normalize(),angle=dir.angleTo(currentDir);if(angle>.72||!possible(origin,dir,reach))continue;desired.push({dir,angle})}
+  desired.sort((a,b)=>a.angle-b.angle);let best=null;
+  for(const candidate of desired){const h=surface(origin,candidate.dir,reach);if(valid(h)){best=candidate;break}}
+  if(!best)return null;
+  rotateSwordWrist(best.dir,1,.72);const actualOrigin=swordOrigin(),actualTip=swordTip(),actual=actualTip.clone().sub(actualOrigin);
+  const confirmed=surface(actualOrigin,actual.clone().normalize(),actual.length()*IMPORTED_REACH);return valid(confirmed)?confirmed:null;
+ }finally{comboRayActive=false;}
 }
-const importedExactTracks=new Map(groundComboRuntime.tracks.map(t=>[t.name,t.createInterpolant()]));
+
+const importedExactTracks=new Map(groundComboRuntime.tracks.map(t=>[t.name,t.createInterpolant()])),heavyExactTracks=new Map(heavyComboClip.tracks.map(t=>[t.name,t.createInterpolant()]));
 let importedPrevious=null;
 function applyImportedWrist(t,heading){
+ if(combat.comboKind==='heavy')return;
  const yawQ=new T.Quaternion().setFromAxisAngle(upAxis,heading-Math.PI);
  for(const h of importedMarks){const age=Math.abs(t-h.time);if(age>.145)continue;const w=1-T.MathUtils.smoothstep(age,0,.145),d=yawQ.clone().multiply(h.delta).multiply(yawQ.clone().invert()),dw=new T.Quaternion().slerp(d,w);const current=rightHand.getWorldQuaternion(new T.Quaternion()),inv=rightHand.parent.getWorldQuaternion(new T.Quaternion()).invert();rightHand.quaternion.copy(inv.multiply(dw).multiply(current)).normalize();avatar.updateMatrixWorld(true)}
 }
@@ -1524,12 +1577,31 @@ function applyImportedWrist(t,heading){
 // fingers, shoulder/body, footwork and all other swings intact.
 const importedForearm=skeleton.bones.find(b=>/RightForeArm$/.test(b.name));
 function guideSecondSwing(t){
- if(combat.comboStage!==2||!importedForearm||!readArenaInput().lineOpen||readArenaInput().distance>8.5)return;
+ if(combat.comboKind==='heavy'||combat.comboStage!==2||!importedForearm||!readArenaInput().lineOpen||readArenaInput().distance>8.5)return;
  const weight=1-T.MathUtils.smoothstep(Math.abs(t-.735),0,.125);if(weight<=0)return;
  const o=swordOrigin(),direction=swordTip().sub(o).normalize(),goal=enemyAimPoint.clone().add(new T.Vector3(0,-.36,0)),target=goal.sub(o).normalize();
  const arc=direction.angleTo(target),delta=new T.Quaternion().slerp(new T.Quaternion().setFromUnitVectors(direction,target),weight*Math.min(1,.95/Math.max(.0001,arc)));
  const current=importedForearm.getWorldQuaternion(new T.Quaternion()),inv=importedForearm.parent.getWorldQuaternion(new T.Quaternion()).invert();
  importedForearm.quaternion.copy(inv.multiply(delta).multiply(current)).normalize();avatar.updateMatrixWorld(true);
+}
+// Heavy donor has two notably low circular sweeps. Lift their plane around
+// actual impact rather than allowing the white slash and blood to disagree.
+// Split the bounded correction over upper arm and forearm; grip stays rigid.
+const heavyComboUpperArm=skeleton.bones.find(b=>/RightArm$/.test(b.name));
+function guideHeavySwing(t){
+ if(combat.comboKind!=='heavy'||!heavyComboUpperArm||!importedForearm)return;
+ const input=readArenaInput();if(!input.lineOpen||input.distance>8.5)return;
+ const mark=heavyComboMarks[combat.comboStage-1];if(!mark)return;
+ const w=1-T.MathUtils.smoothstep(Math.abs(t-mark.time),.025,.16);if(w<=0)return;
+ const hip=enemyBones.find(b=>/Hips$/.test(b.name))?.getWorldPosition(new T.Vector3());
+ const goal=enemyAimPoint.clone();goal.y=Math.max(hip?hip.y+.42:goal.y-.45,goal.y-.54);
+ // First and third donor attacks sweep low; the other two need less assistance.
+ const low=combat.comboStage===1||combat.comboStage===3;
+ const steer=(bone,cap)=>{const o=swordOrigin(),v=swordTip().sub(o).normalize(),d=goal.clone().sub(o).normalize(),angle=v.angleTo(d);if(angle<.001)return;
+  const correction=new T.Quaternion().slerp(new T.Quaternion().setFromUnitVectors(v,d),w*Math.min(1,cap/angle));
+  const now=bone.getWorldQuaternion(new T.Quaternion()),inv=bone.parent.getWorldQuaternion(new T.Quaternion()).invert();bone.quaternion.copy(inv.multiply(correction).multiply(now)).normalize();avatar.updateMatrixWorld(true);
+ };
+ if(low)steer(heavyComboUpperArm,.38);steer(importedForearm,low?.82:combat.comboStage===2?.59:.36);
 }
 function groundImportedFeet(){avatar.updateMatrixWorld(true);let gap=Infinity;for(const bone of vaultFeet){const p=bone.getWorldPosition(new T.Vector3());gap=Math.min(gap,p.y-fy(p.x,p.z))}if(Number.isFinite(gap))avatar.position.y+=.035-gap;avatar.updateMatrixWorld(true)}
 // At 30 FPS the sword can travel more than a metre between visible poses.
@@ -1539,8 +1611,9 @@ function sampleImportedContact(mark,t,heading){
  const saved= skeleton.bones.map(b=>({p:b.position.clone(),q:b.quaternion.clone(),s:b.scale.clone()})),position=avatar.position.clone(),old=importedPrevious;
  if(old&&old.serial===combat.comboSerial&&old.t<=mark.time&&mark.time<=t){const u=(mark.time-old.t)/Math.max(.00001,t-old.t),p=old.root.clone().lerp(walkPos,u);avatar.position.copy(p)}
  else avatar.position.copy(walkPos);
- for(const b of skeleton.bones){const P=importedExactTracks.get(b.name+'.position'),Q=importedExactTracks.get(b.name+'.quaternion'),S=importedExactTracks.get(b.name+'.scale');if(P)b.position.fromArray(P.evaluate(mark.time));if(Q)b.quaternion.fromArray(Q.evaluate(mark.time)).normalize();if(S)b.scale.fromArray(S.evaluate(mark.time))}
- groundImportedFeet();applyImportedWrist(mark.time,heading);guideSecondSwing(mark.time);
+ const exact=combat.comboKind==='heavy'?heavyExactTracks:importedExactTracks;
+ for(const b of skeleton.bones){const P=exact.get(b.name+'.position'),Q=exact.get(b.name+'.quaternion'),S=exact.get(b.name+'.scale');if(P)b.position.fromArray(P.evaluate(mark.time));if(Q)b.quaternion.fromArray(Q.evaluate(mark.time)).normalize();if(S)b.scale.fromArray(S.evaluate(mark.time))}
+ groundImportedFeet();applyImportedWrist(mark.time,heading);guideSecondSwing(mark.time);guideHeavySwing(mark.time);
  const h=importedTorsoHit(swordOrigin(),swordTip()),subOrigin=swordOrigin(),subTip=swordTip();
  for(let i=0;i<skeleton.bones.length;i++){const b=skeleton.bones[i],a=saved[i];b.position.copy(a.p);b.quaternion.copy(a.q);b.scale.copy(a.s)}avatar.position.copy(position);avatar.updateMatrixWorld(true);
  if(h&&(!importedTrailHistory.length||importedTrailHistory.at(-1).t<mark.time))importedTrailHistory.push({t:mark.time,origin:subOrigin,tip:subTip});
@@ -1548,9 +1621,9 @@ function sampleImportedContact(mark,t,heading){
 }
 function guideImportedCombo(){
  const t=combat.comboT,heading=combat.comboHeading?.target??face;
- groundImportedFeet();applyImportedWrist(t,heading);guideSecondSwing(t);
+ groundImportedFeet();applyImportedWrist(t,heading);guideSecondSwing(t);guideHeavySwing(t);
  if(combat.comboDt<=1e-8)return; // Keep the last visible ribbon during hit-stop.
- let origin=swordOrigin(),tip=swordTip();const idx=combat.comboStage-1,mark=importedMarks[idx],bit=1<<idx;
+ let origin=swordOrigin(),tip=swordTip();const idx=combat.comboStage-1,mark=activeCombo().marks[idx],bit=1<<idx;
  if(mark&&Math.abs(t-mark.time)<.10){if(!(swordFX.slashes&bit)){swordFX.slashes|=bit;playSwordSound('slash')}
  if(!(swordFX.sweepHits&bit)){let h=null;if(t>=mark.time-1e-7&&t-combat.comboDt<=mark.time+1e-7)h=sampleImportedContact(mark,t,heading);
  if(!h&&t>=mark.time-.035)h=importedTorsoHit(origin,tip);if(h){importedHit(idx+1,h.point);origin=swordOrigin();tip=swordTip()}}}
@@ -1560,12 +1633,12 @@ function guideImportedCombo(){
 function guideSwordPose(){
  const importedActive=combat.phase==='combo',heavyActive=combat.phase==='swordCharge'||combat.phase==='swordCharged',airActive=combat.phase==='airSlam';
  // Enforce after blend/mixer to prevent an earlier animation from reopening the fist.
- if(heavyActive||airActive){
+ if(heavyActive||airActive||(importedActive&&combat.comboKind==='heavy')){
   const weight=T.MathUtils.smoothstep(combat.age,0,.10);
   for(const bone of skeleton.bones){if(bone!==leftHand&&!heavyFistTracks.has(bone.name+'.quaternion'))continue;const desired=new T.Quaternion().fromArray(heavyHandQuaternion(bone,bone.quaternion.toArray()));bone.quaternion.slerp(desired,weight).normalize()}
  }
 
- swordPivot.position.copy(airActive?airGripPos:heavyActive?heavyGripPos:importedActive?importedGripPos:defaultSwordGripPos);swordPivot.quaternion.copy(airActive?airGrip:heavyActive?heavyGrip:importedActive?importedGrip:defaultSwordGrip);avatar.updateMatrixWorld(true);
+ swordPivot.position.copy(airActive?airGripPos:heavyActive?heavyGripPos:importedActive?importedGripPos:defaultSwordGripPos);swordPivot.quaternion.copy(airActive?airGrip:heavyActive?heavyGrip:importedActive?activeCombo().grip:defaultSwordGrip);avatar.updateMatrixWorld(true);
  if(combat.phase==='swordCharge'||combat.phase==='swordCharged'){clearImportedTrail();guideChargedSword();return}
  swordFX.trailMesh.material=ordinaryTrailMaterial;swordFX.arcMesh.material=ordinaryArcMaterial;
  if(combat.phase==='airSlam'){clearImportedTrail();guideAirSlam();return}
@@ -1884,6 +1957,6 @@ function simulate(dt,elapsed){pollGamepad(dt);updateArena(dt,elapsed);advanceSwo
 const renderBudget=new RenderBudget(Math.min(devicePixelRatio,1.5));let last=performance.now();function frame(t){const elapsed=Math.min(Math.max((t-last)/1000,0),.25);last=t;if(!document.hidden){const previous=renderBudget.scale,next=renderBudget.sample(elapsed);if(Math.abs(next-previous)>.001)r.setPixelRatio(next);update(elapsed);r.render(scene,cam)}requestAnimationFrame(frame)}
 document.addEventListener('visibilitychange',()=>{last=performance.now();renderBudget.resetTiming()});
 modeTo('hero');document.querySelector('[data-speed=walk]').style.background='#997348';window.mapQA={model,scene,cam,r,fy,tryStep,walkPos,modeTo,update,keys:()=>keys,triangles:villageTriangles,ground,villageFit,spawn,enemy,enemyTriangles,enemyAimPoint,enemyLookPoint,enemyStance,enemyIdleBones,arena,arenaRestart,arenaDamage,readArenaInput,renderBudget,padInput,gadaPivot,gadaAsset,gadaTriangles,enemyRightHand,arrow3:()=>({carry:arrow3Carry?{stage:arrow3Carry.stage,distance:arrow3Carry.distance,pinAge:arrow3Carry.pinAge,wall:arrow3Carry.wall?.toArray(),progress:arrow3Carry.age/arrow3Carry.duration,contactAge:arrow3Carry.contactAge,downAge:arrow3Carry.downAge,recoverAge:arrow3Carry.recoverAge}:null,stats:{...arrow3Stats},follow:!!arrow3Follow,cameraWeight:arrow3Camera.weight,impact:arrow3Impacts.map(x=>({age:x.age,point:x.point.toArray(),flash:x.sprites.map(y=>({kind:y.kind,opacity:y.o.material.opacity,scale:y.o.scale.x})),dust:x.dust.length})),shake:swordFX.shakeAge,shakePower:swordFX.shakePower}),findArrow3Wall,bowGait};
-window.veerQA={clash,airPound,AIR_SLAM_LAND,heavyCharge,heavyWaves,heavyDebris,heavyContacts,HEAVY_IMPACT,importedCombo,importedImpactLog,importedTrailMesh,importedDustBursts,avatar,mixer,clips,actions,skeleton,play:previewMotion,speed:n=>speedName=n,mode:()=>mode,current:()=>current,shot:()=>shot,face:()=>face,swordPivot,bowPivot,legacy,rightHand,leftHand,prop:n=>{selectedProp=n},stick,swordBack,bowBack,torso,cameraAngles:()=>({yaw:wyaw,pitch:wpitch,zoom:zoomDistance}),comboCamera:()=>({...comboCamera}),clearStick,combat,beginSword,beginBow,releaseBow,beginTraverse,beginDodge,dodgeMoves,findVault,traverseClip,runningJumpClip,airSlamClip,groundComboOriginal,chargeHoldClip,chargeReleaseClip,chargeSparks,chargeAura,swordFX,swordTip,swordOrigin,headBone,headForwardLocal,neckBone,jogRuntime,sprintRuntime,swordAsset,frontBowClip,frontDrawLength,arrowTipGlow,bowCorona,solarMotes,poseTransition:()=>poseTransition};
+window.veerQA={clash,airPound,AIR_SLAM_LAND,heavyCharge,heavyWaves,heavyDebris,heavyContacts,HEAVY_IMPACT,importedCombo,importedImpactLog,importedTrailMesh,importedDustBursts,avatar,mixer,clips,actions,skeleton,play:previewMotion,speed:n=>speedName=n,mode:()=>mode,current:()=>current,shot:()=>shot,face:()=>face,swordPivot,bowPivot,legacy,rightHand,leftHand,prop:n=>{selectedProp=n},stick,swordBack,bowBack,torso,cameraAngles:()=>({yaw:wyaw,pitch:wpitch,zoom:zoomDistance}),comboCamera:()=>({...comboCamera}),clearStick,combat,beginSword,beginHeavyCombo,beginBow,releaseBow,beginTraverse,beginDodge,dodgeMoves,findVault,traverseClip,runningJumpClip,airSlamClip,groundComboOriginal,chargeHoldClip,chargeReleaseClip,chargeSparks,chargeAura,swordFX,swordTip,swordOrigin,headBone,headForwardLocal,neckBone,jogRuntime,sprintRuntime,swordAsset,frontBowClip,frontDrawLength,arrowTipGlow,bowCorona,solarMotes,poseTransition:()=>poseTransition};
 window.mapReady=true;requestAnimationFrame(frame)
 })().catch(e=>{document.getElementById('status').textContent='Map / Veer import failed: '+e.message;console.error(e)})

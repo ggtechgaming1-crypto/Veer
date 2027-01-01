@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ggtech.kingdom.previewx" android:versionCode="42" android:versionName="0.42">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ggtech.kingdom.previewx" android:versionCode="43" android:versionName="0.43">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
   <application android:label="@string/app_name" android:hardwareAccelerated="true" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:allowBackup="false">
     <activity android:name="com.ggtech.kingdom.veerpreview.MainActivity" android:exported="true" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboardHidden">
