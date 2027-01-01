@@ -1,0 +1,5 @@
+# Fix 2: responsive directional roll dodge
+
+Base: Build 21 review commit 123b83c4be0dbddf232d5de1129af235a1c4e6ec, plus verified fast bow aim fix 1. Four directional roll motions only: front, back, left and mirrored right. Touch/gamepad already activate on press; delay was authored anticipation and long 0.13 s pose blend. The blend is now 0.055 s, early pose/travel clock advances together, and rates increased from 2 to 2.30 (free) and 1 to 1.18 (defensive). Integrated authored travel remains unchanged, no wall/body tunnelling. Guard-clock timing uses the original rate so speed changes do not shorten its real-time protection window. Neutral sword block/parry remains at original 1x speed, 0.085s blend, guard and stance.
+
+Measured all 16 cases (4 directions, free/attack, 30/60 Hz). All now move over 0.025 units on the first tick; previously left/right defensive roll took 0.083–0.100 seconds to exceed that threshold. All finish faster, max measured displacement difference 0.061 units including the wall-limited front roll; all other distances virtually identical. First bow fix retained. No APK or push until all requested fixes are ready.
