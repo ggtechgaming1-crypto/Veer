@@ -3,7 +3,7 @@
 'use strict';
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),TAU=Math.PI*2;
 const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
-const STATS=Object.freeze({hero:100,enemy:240*50,enemyLayerHP:240,enemyLayers:50,near:3.1,aggro:6.0,leash:26,approachSpeed:2.25,evadeSpeed:3.4,windup:.82,heavyWindup:1.02,recovery:1.05,heavyRecovery:1.4,hitRange:3.4,heavyRange:3.8,hitAngle:Math.PI*.34,heavyAngle:Math.PI*.42,iframes:.72,stompPrep:.70,stompLand:1.34,stompWave:.62,stompRadius:9.2,stompRecovery:.75,stompDamage:22});
+const STATS=Object.freeze({hero:100,enemy:240*50,enemyLayerHP:240,enemyLayers:50,near:3.1,aggro:6.0,leash:26,approachSpeed:2.25,evadeSpeed:3.4,windup:.82,heavyWindup:1.02,recovery:1.05,heavyRecovery:1.4,hitRange:3.4,heavyRange:3.8,hitAngle:Math.PI*.34,heavyAngle:Math.PI*.42,iframes:.72,stompPrep:.70,stompLand:1.98,stompHeight:6.0,stompWave:.62,stompRadius:9.2,stompRecovery:.75,stompDamage:22,stompHeroPush:2.15,stompHeroRecoil:.62});
 const DAMAGE=Object.freeze({slash1:18,slash2:21,slam:34,air:38,arrow:24,arrow3:120,charge:56,heavyCombo1:29,heavyCombo2:34,heavyCombo3:36,heavyCombo4:50});
 class ArenaCombat {
  constructor(){this.mode='duel';this.reset()}
@@ -13,14 +13,13 @@ class ArenaCombat {
  transition(state){this.state=state;this.age=0;this.emit('state',{state})}
  hitEnemy(kind,power=1){
   if(this.result)return false;if(this.mode==='practice'){this.enemyHurt=.26;this.emit('practice-hit',{kind});return true}
+  // Full guard throughout crouch, airborne motion and the ground-wave phase.
+  // The normal post-wave recovery stays a genuine counter opportunity.
+  if(this.state==='stomp'&&this.age<STATS.stompLand+STATS.stompWave){this.emit('enemy-guarded',{kind,stomp:true});return false}
   if(this.state==='evade'&&this.age>.07&&this.age<.43){this.emit('enemy-dodged',{kind});return false}
   const isHeavy=kind==='charge'||kind==='air'||kind==='slam'||kind.startsWith('heavyCombo');
   const damage=Math.min(this.enemyHP,Math.round((DAMAGE[kind]||18)*clamp(power,.4,1.4)));this.enemyHP-=damage;this.totalDamage+=damage;this.lastDamage=damage;this.enemyHits++;this.engaged=true;this.enemyHurt=isHeavy?.48:.28;this.posture+=isHeavy?2:1;this.emit('enemy-hit',{kind,damage,hp:this.enemyHP});
   if(!this.enemyHP){this.result='victory';this.transition('defeated');this.emit('victory');return true}
-  // A successful heavy hit can interrupt the crouch but an airborne stomp
-  // commits until after its visible landing wave (death still cancels).
-  if(this.state==='stomp'&&this.age>=STATS.stompPrep&&this.age<=STATS.stompLand+STATS.stompWave)return true;
-  if(this.state==='stomp'&&isHeavy&&this.age<STATS.stompPrep){this.posture=0;this.transition('hurt');this.cooldown=.75;return true}
   // Heavy hits interrupt preparation; two lighter hits create a brief counter window.
   if((this.state==='windup'&&this.age<this.windupDuration()-.18&&(isHeavy||this.posture>=2))||this.posture>=3){this.posture=0;this.transition('hurt');this.cooldown=.75}
   else if(this.state==='idle'||this.state==='approach'){this.transition('hurt');this.cooldown=.45;}

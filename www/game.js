@@ -494,6 +494,25 @@ actions.set(parryClip.name,mixer.clipAction(parryClip));
 for(const [name,d] of dodgeMoves)actions.set(name,mixer.clipAction(d.clip));
 actions.set('Balanced_Sword_Combo',mixer.clipAction(abdomenBendRuntime(comboRuntime)));actions.set('Ground_Sword_Combo',mixer.clipAction(groundComboRuntime));actions.set('Heavy_Sword_Combo',mixer.clipAction(heavyComboClip));actions.set('Bow_Front_DrawHold',mixer.clipAction(abdomenBendRuntime(frontBowClip)));actions.set('Traversal_Leap',mixer.clipAction(abdomenBendRuntime(traverseClip)));for(const clip of [jumps.standing,jumps.running])actions.set(clip.name,mixer.clipAction(clip));actions.set('Air_Sword_Slam',mixer.clipAction(airSlamClip));actions.set('Sword_Charge_Hold',mixer.clipAction(chargeHoldClip));actions.set('Sword_Charge_Release',mixer.clipAction(chargeReleaseClip));actions.set('Vault_Reach_Leap',mixer.clipAction(abdomenBendRuntime(vaultClip)));
 
+// Backstep on a stomp hit: reverse the original walking motion, strip its
+// horizontal hips translation (actual movement is collision-checked below),
+// and keep the same skeleton. No falling or knockdown clip.
+function buildHeroStompRecoilClip(){
+ const source=clips.get('Walking'),idle=clips.get('Idle');
+ const duration=.62,times=[0,.08,.16,.24,.32,.40,.48,.56,duration];
+ const rest=idle.tracks.find(t=>/Hips\.position$/.test(t.name)).createInterpolant().evaluate(0);
+ const tracks=source.tracks.map(track=>{
+  const sampler=track.createInterpolant(),values=[];
+  for(const t of times){const v=Array.from(sampler.evaluate(source.duration*(1-t/duration)));
+   if(/Hips\.position$/.test(track.name)){v[0]=rest[0];v[2]=rest[2]}
+   values.push(...v);
+  }
+  return new track.constructor(track.name,times,values);
+ });
+ return new T.AnimationClip('Hero_Stomp_Recoil',duration,tracks);
+}
+actions.set('Hero_Stomp_Recoil',mixer.clipAction(buildHeroStompRecoilClip()));
+
 // Snapshot rendered bone transforms BEFORE retiring the previous action.
 // Interpolate that single frozen pose into a single running clip; no stale action can contribute frames.
 let poseTransition=null;
@@ -540,11 +559,11 @@ const swordStageEnds=[.48,.99,GROUND_STAGE3,GROUND_END],swordChainWindow=.38;
 const comboProfiles={normal:{clip:'Ground_Sword_Combo',ends:swordStageEnds,marks:importedMarks,root:groundComboRoot,grip:importedGrip},heavy:{clip:'Heavy_Sword_Combo',ends:heavyComboEnds,marks:heavyComboMarks,root:heavyComboRoot,grip:heavyComboGrip}};
 const activeCombo=()=>comboProfiles[combat.comboKind||'normal'];
 let comboLink=null;
-let swordPress=null;
+let swordPress=null,heroStompRecoil=null,heroStompHits=0;
 const combat={chargeT:0,chargeDt:0,chargeAmount:0,chargeStrikePower:0,chargeHeading:null,chargeFreeze:0,chargeSlams:0,chargeHits:0,chargeWhoosh:false,chargeHit:false,chargeReady:false,airSlams:0,airDt:0,comboKind:null,comboStage:0,comboTaps:0,comboWait:0,comboHeading:null,comboDt:0,comboFreeze:0,comboFlourish:0,comboImpact:false,swordSlams:0,swordSounds:0,slashSounds:0,swordAreaHits:0,traversal:null,vaultCooldown:0,jumps:0,vaults:0,headPlan:null,bodyTurn:null,impacts:0,hitSounds:0,hitFX:[],phase:'idle',held:false,age:0,holdAge:0,releaseRequested:false,queued:false,slow:1,focus:0,cameraFocus:0,cameraHoldRemaining:0,shots:0,aimStart:new T.Vector3(),aimDirection:new T.Vector3(0,0,-1),flights:[],comboT:0,locked:false,lookWeight:0,frontReady:false,charge:0,autoTurn:null};
 const focusFX=$('bowFocus'),reticle=$('aimDot');
 function changePhase(phase){combat.phase=phase;combat.age=0}
-function cancelCombat(preserveBowCamera=false){combat.groundFinisherFeet=null;combat.slamFrozenPose=null;comboLink=null;swordPress=null;combat.chargeAmount=0;combat.chargeFreeze=0;combat.chargeHeading=null;combat.held=false;combat.releaseRequested=false;combat.queued=false;combat.phase='idle';combat.locked=false;combat.lookWeight=0;combat.frontReady=false;combat.autoTurn=null;combat.bodyTurn=null;combat.headPlan=null;combat.comboHeading=null;combat.comboKind=null;combat.comboStage=0;combat.comboTaps=0;combat.comboWait=0;combat.comboFreeze=0;combat.comboFlourish=0;combat.traversal=null;combat.dodge=null;combat.vaultCooldown=0;combat.charge=0;arrowTipGlow.visible=false;poseTransition=null;combat.age=0;combat.holdAge=0;combat.slow=1;combat.focus=0;if(!preserveBowCamera){combat.cameraFocus=0;combat.cameraHoldRemaining=0}focusFX.style.opacity=0;reticle.hidden=true}
+function cancelCombat(preserveBowCamera=false){heroStompRecoil=null;combat.groundFinisherFeet=null;combat.slamFrozenPose=null;comboLink=null;swordPress=null;combat.chargeAmount=0;combat.chargeFreeze=0;combat.chargeHeading=null;combat.held=false;combat.releaseRequested=false;combat.queued=false;combat.phase='idle';combat.locked=false;combat.lookWeight=0;combat.frontReady=false;combat.autoTurn=null;combat.bodyTurn=null;combat.headPlan=null;combat.comboHeading=null;combat.comboKind=null;combat.comboStage=0;combat.comboTaps=0;combat.comboWait=0;combat.comboFreeze=0;combat.comboFlourish=0;combat.traversal=null;combat.dodge=null;combat.vaultCooldown=0;combat.charge=0;arrowTipGlow.visible=false;poseTransition=null;combat.age=0;combat.holdAge=0;combat.slow=1;combat.focus=0;if(!preserveBowCamera){combat.cameraFocus=0;combat.cameraHoldRemaining=0}focusFX.style.opacity=0;reticle.hidden=true}
 function swordPressStart(id){
  if(arena.result)return;
  selectedProp='sword';if(mode!=='hero')modeTo('hero');
@@ -1132,6 +1151,7 @@ function combatTick(dt,elapsed){
  if(combat.autoTurn&&(combat.phase==='draw'||combat.phase==='hold')){const a=combat.autoTurn;a.age+=elapsed;const u=T.MathUtils.smoothstep(a.age,0,turnDuration);wyaw=a.from+a.delta*u;if(u>=1)combat.autoTurn=null}
  if(combat.locked&&aiming&&!combat.autoTurn){const enemyYaw=Math.atan2(walkPos.x-enemyAimPoint.x,walkPos.z-enemyAimPoint.z),delta=angleDelta(enemyYaw,wyaw),input=movementInput();if(Math.hypot(input.x,input.z)>dead){wyaw+=T.MathUtils.clamp(delta,-elapsed*2.1,elapsed*2.1);if(combat.headPlan){combat.headPlan.yaw=wyaw+Math.PI;combat.headPlan.manual=true}}else if(Math.abs(delta)>.22)combat.locked=false}
  combat.age+=elapsed;
+ if(combat.phase==='stompRecoil')advanceHeroStompRecoil(dt);
  if(combat.phase==='swordCharge'){
   const heldFor=swordPress?.age??(combat.age+CHARGE_START);combat.chargeAmount=heldFor+1e-6>=CHARGE_READY?1:T.MathUtils.clamp((heldFor-CHARGE_START)/(CHARGE_READY-CHARGE_START),0,1);
   const h=combat.chargeHeading,aim=swordAimTarget();if(aim!==null)h.target+=T.MathUtils.clamp(angleDelta(aim,h.target),-elapsed*4.8,elapsed*4.8);
@@ -1201,7 +1221,7 @@ let finishedPhase=null;
 mixer.addEventListener('finished',e=>{if(shot&&e.action===actions.get(shotName)&&current!=='Bow_Front_DrawHold'&&current!=='Sword_Charge_Hold')finishedPhase=combat.phase});
 function afterPose(){
  if(finishedPhase!==null){const phase=finishedPhase;finishedPhase=null;
-  if(phase==='combo'||phase==='release'||phase==='swordCharged')finishCombat();
+  if(phase==='combo'||phase==='release'||phase==='swordCharged'||phase==='stompRecoil')finishCombat();
   else if(phase==='jump'||phase==='vault'){if(combat.traversal){walkPos.copy(combat.traversal.end);combat.traversal=null}combat.vaultCooldown=.55;changePhase('idle');startSinglePose('Idle',false,.20)}
   else{shot=false;shotName='';switchAnim('Idle')}
  }
@@ -1250,7 +1270,7 @@ window.addEventListener('blur',()=>{clearStick();if(combat.held){cancelCombat();
 let stairBodyY=spawn.y,stairCameraY=spawn.y;
 let mode='hero',yaw=.24,pitch=.71,dist=116,focus=new T.Vector3(0,11,0),walkPos=spawn.clone(),wyaw=0,wpitch=0,keys={},drag=null,face=Math.PI,zoomDistance=4.7;
 $('zoomIn').onclick=()=>{zoomDistance=T.MathUtils.clamp(zoomDistance*.62,.62,10)};$('zoomOut').onclick=()=>{zoomDistance=T.MathUtils.clamp(zoomDistance/.62,.62,10)};
-function reset(){clearStick();cancelCombat();resetComboCamera();yaw=.24;pitch=.71;dist=116;focus.set(0,11,0);walkPos.copy(spawn);stairBodyY=stairCameraY=spawn.y;wyaw=0;wpitch=0;zoomDistance=4.7;face=Math.PI;avatar.position.copy(walkPos);avatar.rotation.set(0,face,0);shot=false;switchAnim('Idle');resetArena()}
+function reset(){clearStick();cancelCombat();heroStompHits=0;resetComboCamera();yaw=.24;pitch=.71;dist=116;focus.set(0,11,0);walkPos.copy(spawn);stairBodyY=stairCameraY=spawn.y;wyaw=0;wpitch=0;zoomDistance=4.7;face=Math.PI;avatar.position.copy(walkPos);avatar.rotation.set(0,face,0);shot=false;switchAnim('Idle');resetArena()}
 function tryStep(dx,dz){
  if(Math.abs(dx)+Math.abs(dz)<1e-7)return true;
  const steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.14));let moved=false;
@@ -2013,7 +2033,7 @@ function poseEnemyStomp(){
  const u=T.MathUtils.clamp((t-prep)/(land-prep),0,1),air=t>=prep&&t<land;
  const crouch=t<prep?T.MathUtils.smoothstep(t,0,.44)*(1-T.MathUtils.smoothstep(t,.48,prep)):(1-T.MathUtils.smoothstep(t,land+.08,land+.48))*T.MathUtils.smoothstep(t,land-.12,land+.045);
  const tuck=air?Math.sin(Math.PI*u):0,forward=new T.Vector3(Math.sin(enemy.rotation.y),0,Math.cos(enemy.rotation.y));
- stompLandingLift=air?2.25*4*u*(1-u):0;enemy.updateMatrixWorld(true);
+ stompLandingLift=air?arenaStats.stompHeight*4*u*(1-u):0;enemy.updateMatrixWorld(true);
  const reference=stompLegs.map(leg=>({leg,foot:leg.foot.getWorldPosition(new T.Vector3()),q:leg.foot.getWorldQuaternion(new T.Quaternion())}));
  stompRootOffset=stompLandingLift-.50*crouch;enemy.position.y+=stompRootOffset;enemy.updateMatrixWorld(true);
  for(const r of reference){
@@ -2037,6 +2057,10 @@ function plantStompFeet(){
  stompRootOffset+=offset;enemy.position.y+=offset;enemy.updateMatrixWorld(true);
 }
 
+const stompGuardFlash=new T.Sprite(new T.SpriteMaterial({map:chargeTexture,color:0xeed6a4,transparent:true,opacity:0,blending:T.AdditiveBlending,depthWrite:false}));
+stompGuardFlash.visible=false;scene.add(stompGuardFlash);let stompGuardAge=1;
+function flashStompGuard(){stompGuardAge=0;stompGuardFlash.position.copy(enemyAimPoint);stompGuardFlash.scale.setScalar(1.5);playClang(false)}
+function updateStompGuard(dt){stompGuardAge+=dt;const u=Math.min(1,stompGuardAge/.22);stompGuardFlash.visible=u<1;stompGuardFlash.material.opacity=(1-u)*.70;stompGuardFlash.scale.setScalar(.85+u*1.2)}
 const enemyShadow=new T.Mesh(new T.PlaneGeometry(1.7,1.7),new T.MeshBasicMaterial({map:new T.CanvasTexture(shadowCanvas),transparent:true,depthWrite:false,opacity:.85}));enemyShadow.rotation.x=-Math.PI/2;enemyShadow.scale.setScalar(CHARACTER_SCALE*1.25);scene.add(enemyShadow);
 function restoreEnemyPose(){enemyBones.forEach((b,i)=>{b.position.copy(enemyRest[i].p);b.quaternion.copy(enemyRest[i].q);b.scale.copy(enemyRest[i].s)})}
 function sampleEnemy(name,time){const clip=enemyClips.get(name);if(!clip)return;time=T.MathUtils.clamp(time,0,clip.duration);for(const track of enemyTracks.get(name)){const vals=track.sample.evaluate(time);if(track.prop==='quaternion')track.bone.quaternion.fromArray(vals).normalize();else if(track.prop==='position'||track.prop==='scale')track.bone[track.prop].fromArray(vals)} }
@@ -2132,7 +2156,7 @@ function separateAnimatedBodies(){
  const left=Math.max(0,need-moved);
  if(left>.001)tryStep(-ux*left,-uz*left);
 }
-function clearArenaFX(){stompRootOffset=0;stompLandingLift=0;hideStompVisual();resetClash();clearHeavyEffects();for(const i of arrow3Impacts)clearArrow3Impact(i);arrow3Impacts.length=0;if(arrow3Carry){removeArrow3(arrow3Carry.f);arrow3Carry=null}if(arrow3Follow){removeArrow3(arrow3Follow);arrow3Follow=null}arrow3Camera.weight=0;arrow3Camera.ready=false;for(const d of arrow3Debris){scene.remove(d.mesh);d.mesh.geometry.dispose();d.mesh.material.dispose()}arrow3Debris.length=0;for(const w of swordFX.verticalWaves){scene.remove(w.mesh);w.mesh.material.dispose()}swordFX.verticalWaves.length=0;for(const f of combat.flights)scene.remove(f.mesh);combat.flights.length=0;for(const e of combat.hitFX){scene.remove(e.flash);e.flash.material.dispose()}combat.hitFX.length=0;for(const e of swordFX.redBursts){scene.remove(e.particles);e.particles.geometry.dispose();e.particles.material.dispose()}swordFX.redBursts.length=0;enemyRing.visible=enemyWarning.visible=enemyShockWave.visible=enemyDust.visible=false;enemyImpactAge=1;closeDuelFrame=0;swordFX.impact=null;swordFX.dust.visible=false;feedbackTime=0;arenaFeedback.textContent='';heroDamageFX.style.opacity='0'}
+function clearArenaFX(){stompGuardAge=1;stompGuardFlash.visible=false;stompRootOffset=0;stompLandingLift=0;hideStompVisual();resetClash();clearHeavyEffects();for(const i of arrow3Impacts)clearArrow3Impact(i);arrow3Impacts.length=0;if(arrow3Carry){removeArrow3(arrow3Carry.f);arrow3Carry=null}if(arrow3Follow){removeArrow3(arrow3Follow);arrow3Follow=null}arrow3Camera.weight=0;arrow3Camera.ready=false;for(const d of arrow3Debris){scene.remove(d.mesh);d.mesh.geometry.dispose();d.mesh.material.dispose()}arrow3Debris.length=0;for(const w of swordFX.verticalWaves){scene.remove(w.mesh);w.mesh.material.dispose()}swordFX.verticalWaves.length=0;for(const f of combat.flights)scene.remove(f.mesh);combat.flights.length=0;for(const e of combat.hitFX){scene.remove(e.flash);e.flash.material.dispose()}combat.hitFX.length=0;for(const e of swordFX.redBursts){scene.remove(e.particles);e.particles.geometry.dispose();e.particles.material.dispose()}swordFX.redBursts.length=0;enemyRing.visible=enemyWarning.visible=enemyShockWave.visible=enemyDust.visible=false;enemyImpactAge=1;closeDuelFrame=0;swordFX.impact=null;swordFX.dust.visible=false;feedbackTime=0;arenaFeedback.textContent='';heroDamageFX.style.opacity='0'}
 function resetArena(){gadaDrop=null;restoreGadaGrip();arena.reset();arenaEventIndex=0;enemy.position.copy(enemyHome);enemy.rotation.set(0,0,0);restoreEnemyPose();enemyVisualState='idle';enemyPoseAge=0;enemyPoseStart=null;enemyDeathAge=heroDeathAge=0;enemyWalkClock=0;enemyIdleTime=0;updateEnemyIdle(0);arenaResult.hidden=true;clearArenaFX();updateArenaHUD(0)}
 function arenaRestart(modeName=arena.mode,difficulty='normal'){arena.setMode(modeName);modeTo('hero');arena.difficulty=difficulty;arenaMode.textContent=arena.mode==='practice'?'PRACTICE':'DUEL';arenaMode.setAttribute('aria-pressed',arena.mode==='practice'?'true':'false');updateArenaHUD(0)}
 function arenaDamage(kind,power=1){const hit=arena.hitEnemy(kind,power);if(hit&&arena.mode==='duel'&&!arena.result){const d=new T.Vector3().subVectors(enemyAimPoint,walkPos).setY(0);if(d.lengthSq()>.001&&/^(charge|air|slam)$/.test(kind)){d.normalize();enemyStep(d.x*.12,d.z*.12)}}return hit}
@@ -2148,12 +2172,30 @@ function refreshComboAim(heading,old,next,dt){if(!heading)return;const goal=swor
 
 // Use the ground pivot for steering and range. The chest is an animated
 // projectile target and can swing past Veer during a close attack.
+function beginHeroStompRecoil(){
+ if(arena.result)return;
+ const origin=stompOrigin||enemyAimPoint,dir=new T.Vector3(walkPos.x-origin.x,0,walkPos.z-origin.z);
+ if(dir.lengthSq()<.001)dir.set(-Math.sin(face),0,-Math.cos(face));else dir.normalize();
+ cancelCombat();clearStick();heroStompHits++;
+ heroStompRecoil={dir,age:0,duration:arenaStats.stompHeroRecoil,travel:0,from:face,target:Math.atan2(-dir.x,-dir.z)};
+ changePhase('stompRecoil');startSinglePose('Hero_Stomp_Recoil',true,.10);
+}
+function advanceHeroStompRecoil(dt){
+ const st=heroStompRecoil;if(!st)return;
+ const old=st.age;st.age=Math.min(st.duration,st.age+dt);
+ const ease=t=>1-Math.pow(1-T.MathUtils.clamp(t/st.duration,0,1),2.5);
+ const progress=arenaStats.stompHeroPush*(ease(st.age)-ease(old)),x=walkPos.x,z=walkPos.z;
+ if(progress>1e-7)tryStep(st.dir.x*progress,st.dir.z*progress);
+ st.travel+=Math.hypot(walkPos.x-x,walkPos.z-z);
+ face=st.from+angleDelta(st.target,st.from)*T.MathUtils.smoothstep(st.age,0,.19);
+}
 function readArenaInput(){const v=walkPos.clone().sub(enemy.position),dist=Math.hypot(v.x,v.z),targetYaw=dist<.35?enemy.rotation.y:Math.atan2(v.x,v.z),enemyFloor=fy(enemy.position.x,enemy.position.z),heroFloor=fy(walkPos.x,walkPos.z),dodge=combat.dodge;
  let lineOpen=Math.abs(enemyFloor-heroFloor)<.8;for(let i=1;i<5&&lineOpen;i++){const f=i/5,h=fy(T.MathUtils.lerp(enemy.position.x,walkPos.x,f),T.MathUtils.lerp(enemy.position.z,walkPos.z,f));if(h>Math.max(enemyFloor,heroFloor)+.65)lineOpen=false}
  const coreDistance=Math.hypot(walkPos.x-enemyAimPoint.x,walkPos.z-enemyAimPoint.z);
  return{distance:dist,stompDistance:Math.hypot(walkPos.x-(stompOrigin?.x??enemyAimPoint.x),walkPos.z-(stompOrigin?.z??enemyAimPoint.z)),aggroDistance:coreDistance,bodyContact:dist<4.2&&coreDistance<=ACTUAL_BODY_GAP+.16,targetYaw,facing:enemy.rotation.y,lineOpen,parrying:!!dodge?.parry&&dodge.age<dodge.guardEnd,invulnerable:combat.phase==='dodge'&&dodge&&!dodge.parry&&(dodge.defensive||dodge.age>=.035)&&dodge.age<Math.min(.76,dodge.duration*.75),airborne:walkPos.y-heroFloor>1.05};}
 function handleArenaEvents(){for(;arenaEventIndex<arena.events.length;arenaEventIndex++){
- const e=arena.events[arenaEventIndex];if(e.type==='enemy-hit'){arenaFeedback.textContent='−'+e.damage;feedbackTime=.55}
+ const e=arena.events[arenaEventIndex];if(e.type==='enemy-guarded'){arenaFeedback.textContent='GUARDED';feedbackTime=.45;flashStompGuard()}
+ if(e.type==='enemy-hit'){arenaFeedback.textContent='−'+e.damage;feedbackTime=.55}
  if(e.type==='stomp-warning'){arenaFeedback.textContent='GROUND STOMP · DODGE!';feedbackTime=arenaStats.stompLand;playEnemyCue(true)}
  if(e.type==='stomp-land'){playEnemyImpact(1.35);swordFX.shakeAge=0;swordFX.shakePower=1.30}
  if(e.type==='warning'){arenaFeedback.textContent=e.heavy?'HEAVY ATTACK':'DODGE!';feedbackTime=.8;playEnemyCue(e.heavy)}
@@ -2167,7 +2209,7 @@ function handleArenaEvents(){for(;arenaEventIndex<arena.events.length;arenaEvent
  }
  if(e.type==='perfect-dodge'){arenaFeedback.textContent='PERFECT DODGE';feedbackTime=.85}
  if(e.type==='enemy-dodged'){arenaFeedback.textContent='EVADED';feedbackTime=.6}
- if(e.type==='hero-hit'){arenaFeedback.textContent='−'+e.damage+' HP';feedbackTime=.65;playEnemyImpact();if(arena.result==='defeat'){cancelCombat();startSinglePose('Idle',false,.15)}else if(combat.phase==='draw'||combat.phase==='hold'||combat.phase==='swordCharge'){cancelCombat(combat.phase==='draw'||combat.phase==='hold');startSinglePose('Idle',false,.12)}}
+ if(e.type==='hero-hit'){arenaFeedback.textContent='−'+e.damage+' HP';feedbackTime=.65;playEnemyImpact();if(arena.result==='defeat'){cancelCombat();startSinglePose('Idle',false,.15)}else if(e.stomp){beginHeroStompRecoil()}else if(combat.phase==='draw'||combat.phase==='hold'||combat.phase==='swordCharge'){cancelCombat(combat.phase==='draw'||combat.phase==='hold');startSinglePose('Idle',false,.12)}}
  if(e.type==='strike'&&!e.parried){if(!e.hit)playEnemyImpact(.45);const point=enemyAimPoint.clone().addScaledVector(new T.Vector3(Math.sin(arena.lockYaw),0,Math.cos(arena.lockYaw)),1.25);point.y=fy(point.x,point.z)+.06;enemyShockWave.position.copy(point);enemyDust.position.copy(point);enemyDust.position.y+=.22;enemyImpactAge=0;enemyShockWave.visible=enemyDust.visible=true;enemyShockWave.material.color.setHex(e.heavy?0xf2975d:0xe7ba7f)}
  if(e.type==='victory'||e.type==='defeat'){clearStick();swordPress=null;arenaResultTitle.textContent=e.type==='victory'?'VICTORY':'DEFEAT';arenaHint.textContent=e.type==='victory'?'The arena is yours.':'Watch the warning. Dodge the strike, then counter.';$('retryEasy').hidden=e.type==='victory'}
  }
@@ -2234,13 +2276,17 @@ function updateArena(dt,elapsed){
  if(enemyPoseStart){const w=T.MathUtils.smoothstep(enemyPoseAge,0,.16);enemyBones.forEach((b,i)=>{b.position.lerp(enemyPoseStart[i].p,1-w);b.quaternion.slerp(enemyPoseStart[i].q,1-w);b.scale.lerp(enemyPoseStart[i].s,1-w)});if(w>=1)enemyPoseStart=null;}
  advanceEnemyParryStagger(sim);poseEnemyParryStagger();
  advanceGadaDrop(elapsed);enemy.updateMatrixWorld(true);plantEnemyStaggerFeet();plantStompFeet();if(enemyChest)enemyChest.getWorldPosition(enemyAimPoint);if(enemyHead)enemyHead.getWorldPosition(enemyLookPoint);if(state!=='stomp'||arena.age<arenaStats.stompPrep||arena.age>=arenaStats.stompLand)separateAnimatedBodies();
- updateStompVisual();
+ updateStompVisual();updateStompGuard(elapsed);
  enemyShadow.position.set(enemyAimPoint.x,fy(enemyAimPoint.x,enemyAimPoint.z)+.035,enemyAimPoint.z);enemyShadow.visible=true;if(state==='defeated'){enemyShadow.scale.set(3.2,1.25,1);enemyShadow.rotation.set(-Math.PI/2,0,-enemy.rotation.y);enemyShadow.material.opacity=.72}else{enemyShadow.scale.setScalar(CHARACTER_SCALE*1.25);enemyShadow.rotation.set(-Math.PI/2,0,0);enemyShadow.material.opacity=.85}
  const warning=state==='windup';enemyWarning.visible=warning;enemyRing.visible=warning;
  if(warning){const u=T.MathUtils.clamp(arena.age/arena.windupDuration(),0,1),range=arena.heavy?arenaStats.heavyRange:arenaStats.hitRange;enemyRing.position.set(enemy.position.x,fy(enemy.position.x,enemy.position.z)+.045,enemy.position.z);enemyRing.rotation.set(-Math.PI/2,0,arena.lockYaw-Math.PI/2);enemyRing.scale.setScalar(range);enemyRing.geometry=arena.heavy?enemyRingHeavy:enemyRingNormal;enemyRing.material.color.setHex(arena.heavy?0xf55b40:0xe8a54b);enemyRing.material.opacity=.20+.55*u;enemyWarning.position.copy(enemyLookPoint).add(new T.Vector3(0,.45,0));enemyWarning.material.opacity=.35+.65*u;enemyWarning.scale.setScalar(.58+.26*u)}
  handleArenaEvents();if(arena.result==='victory'&&enemyDeathAge>=1.25||arena.result==='defeat'&&heroDeathAge>=.92)arenaResult.hidden=false;enemyImpactAge+=elapsed;if(enemyImpactAge<.49){const k=enemyImpactAge/.49;enemyShockWave.scale.setScalar(.3+2.1*k);enemyShockWave.material.opacity=.6*(1-k);enemyDust.scale.setScalar(.55+2.8*k);enemyDust.material.opacity=.59*(1-k)}else enemyShockWave.visible=enemyDust.visible=false;updateArenaHUD(elapsed);
 }
-function updateHeroReaction(elapsed){if(arena.mode!=='duel')return;if(arena.heroHurt>0&&combat.phase==='idle'){const w=Math.sin(Math.PI*T.MathUtils.clamp(arena.heroHurt/.4,0,1));for(const b of playerRecoilBones)b.quaternion.multiply(recoilQuat.setFromEuler(new T.Euler(-.11*w,.10*w,.07*w)))}if(arena.result==='defeat'){heroDeathAge+=elapsed;const u=T.MathUtils.smoothstep(heroDeathAge,0,.9);avatar.rotation.z=-u*1.35;avatar.position.y-=u*.22}else avatar.rotation.z=0;}
+function updateHeroReaction(elapsed){if(arena.mode!=='duel')return;
+ if(heroStompRecoil){const u=heroStompRecoil.age/heroStompRecoil.duration,w=Math.sin(Math.PI*T.MathUtils.clamp(u/.75,0,1))*(1-u);
+  for(const b of playerRecoilBones)b.quaternion.multiply(recoilQuat.setFromEuler(new T.Euler(-.19*w,.04*w,.07*w)));
+ }
+if(arena.heroHurt>0&&combat.phase==='idle'){const w=Math.sin(Math.PI*T.MathUtils.clamp(arena.heroHurt/.4,0,1));for(const b of playerRecoilBones)b.quaternion.multiply(recoilQuat.setFromEuler(new T.Euler(-.11*w,.10*w,.07*w)))}if(arena.result==='defeat'){heroDeathAge+=elapsed;const u=T.MathUtils.smoothstep(heroDeathAge,0,.9);avatar.rotation.z=-u*1.35;avatar.position.y-=u*.22}else avatar.rotation.z=0;}
 $('arenaMode').addEventListener('pointerup',e=>{e.preventDefault();unlockHitAudio();arenaRestart(arena.mode==='duel'?'practice':'duel')});$('retryArena').addEventListener('pointerup',e=>{e.preventDefault();arenaRestart(arena.mode,arena.difficulty)});$('retryEasy').addEventListener('pointerup',e=>{e.preventDefault();arenaRestart('duel','easy')});
 
 let dodgeFocusAmount=0;
@@ -2257,7 +2303,7 @@ function update(dt,elapsed=dt){
 function simulate(dt,elapsed){pollGamepad(dt);updateArena(dt,elapsed);advanceSwordPress(elapsed);combatTick(dt,elapsed);moveMode(dt*combat.slow,elapsed);const rate=combat.phase==='draw'||combat.phase==='hold'?.5:1;mixer.update(combat.phase==='combo'?combat.comboDt:combat.phase==='airSlam'?combat.airDt:combat.phase==='swordCharged'?combat.chargeDt:combat.phase==='dodge'?combat.dodge?.dt??0:dt*rate);blendSnapshot(elapsed);settleVaultPose(elapsed);groundChargePose();groundFinisherPose();poseBowFeet();tensionBowDraw();updateProps();guideSwordPose();if(combat.dodge?.parry)poseParry(combat.dodge);updateChargeVisual();aimHead(elapsed);updateHeroReaction(elapsed);updateSwordFX(elapsed);updateDodgeFocus(elapsed);afterPose();handleArenaEvents()}
 const renderBudget=new RenderBudget(Math.min(devicePixelRatio,1.5));let last=performance.now();function frame(t){const elapsed=Math.min(Math.max((t-last)/1000,0),.25);last=t;if(!document.hidden){const previous=renderBudget.scale,next=renderBudget.sample(elapsed);if(Math.abs(next-previous)>.001)r.setPixelRatio(next);update(elapsed);r.render(scene,cam)}requestAnimationFrame(frame)}
 document.addEventListener('visibilitychange',()=>{last=performance.now();renderBudget.resetTiming()});
-modeTo('hero');document.querySelector('[data-speed=walk]').style.background='#997348';window.mapQA={model,scene,cam,r,fy,tryStep,enemyStep,terrainClear,bodyMoveClear,bodySpace:DUEL_SPACE,bodyRadius:HERO_BODY_RADIUS,actualBodyGap:ACTUAL_BODY_GAP,stompQA:()=>({origin:stompOrigin?.toArray(),wave:stompWaveRing.visible,radius:stompWaveRing.scale.x,dust:stompDust.visible,lift:stompLandingLift,warning:stompWarningRing.visible,pivotOffset:stompRootOffset}),enemyParryStagger:()=>enemyParryStagger?{age:enemyParryStagger.age,travel:enemyParryStagger.travel,stepAmount:enemyParryStagger.stepAmount}:null,walkPos,modeTo,update,keys:()=>keys,triangles:villageTriangles,ground,villageFit,spawn,enemy,enemyTriangles,enemyAimPoint,enemyLookPoint,enemyStance,enemyIdleBones,arena,arenaRestart,arenaDamage,readArenaInput,renderBudget,padInput,gadaPivot,gadaAsset,gadaTriangles,enemyRightHand,arrow3:()=>({carry:arrow3Carry?{stage:arrow3Carry.stage,distance:arrow3Carry.distance,pinAge:arrow3Carry.pinAge,wall:arrow3Carry.wall?.toArray(),progress:arrow3Carry.age/arrow3Carry.duration,contactAge:arrow3Carry.contactAge,downAge:arrow3Carry.downAge,recoverAge:arrow3Carry.recoverAge}:null,stats:{...arrow3Stats},follow:!!arrow3Follow,cameraWeight:arrow3Camera.weight,impact:arrow3Impacts.map(x=>({age:x.age,point:x.point.toArray(),flash:x.sprites.map(y=>({kind:y.kind,opacity:y.o.material.opacity,scale:y.o.scale.x})),dust:x.dust.length})),shake:swordFX.shakeAge,shakePower:swordFX.shakePower}),findArrow3Wall,bowGait};
+modeTo('hero');document.querySelector('[data-speed=walk]').style.background='#997348';window.mapQA={model,scene,cam,r,fy,tryStep,enemyStep,terrainClear,bodyMoveClear,bodySpace:DUEL_SPACE,bodyRadius:HERO_BODY_RADIUS,actualBodyGap:ACTUAL_BODY_GAP,stompQA:()=>({heroHits:heroStompHits,heroRecoil:heroStompRecoil?{age:heroStompRecoil.age,travel:heroStompRecoil.travel}:null,guard:arena.state==='stomp'&&arena.age<arenaStats.stompLand+arenaStats.stompWave,origin:stompOrigin?.toArray(),wave:stompWaveRing.visible,radius:stompWaveRing.scale.x,dust:stompDust.visible,lift:stompLandingLift,warning:stompWarningRing.visible,pivotOffset:stompRootOffset}),enemyParryStagger:()=>enemyParryStagger?{age:enemyParryStagger.age,travel:enemyParryStagger.travel,stepAmount:enemyParryStagger.stepAmount}:null,walkPos,modeTo,update,keys:()=>keys,triangles:villageTriangles,ground,villageFit,spawn,enemy,enemyTriangles,enemyAimPoint,enemyLookPoint,enemyStance,enemyIdleBones,arena,arenaRestart,arenaDamage,readArenaInput,renderBudget,padInput,gadaPivot,gadaAsset,gadaTriangles,enemyRightHand,arrow3:()=>({carry:arrow3Carry?{stage:arrow3Carry.stage,distance:arrow3Carry.distance,pinAge:arrow3Carry.pinAge,wall:arrow3Carry.wall?.toArray(),progress:arrow3Carry.age/arrow3Carry.duration,contactAge:arrow3Carry.contactAge,downAge:arrow3Carry.downAge,recoverAge:arrow3Carry.recoverAge}:null,stats:{...arrow3Stats},follow:!!arrow3Follow,cameraWeight:arrow3Camera.weight,impact:arrow3Impacts.map(x=>({age:x.age,point:x.point.toArray(),flash:x.sprites.map(y=>({kind:y.kind,opacity:y.o.material.opacity,scale:y.o.scale.x})),dust:x.dust.length})),shake:swordFX.shakeAge,shakePower:swordFX.shakePower}),findArrow3Wall,bowGait};
 window.veerQA={expression,clash,airPound,AIR_SLAM_LAND,heavyCharge,heavyWaves,heavyDebris,heavyContacts,HEAVY_IMPACT,importedCombo,importedImpactLog,importedTrailMesh,importedDustBursts,avatar,mixer,clips,actions,skeleton,play:previewMotion,speed:n=>speedName=n,mode:()=>mode,current:()=>current,shot:()=>shot,face:()=>face,swordPivot,bowPivot,legacy,rightHand,leftHand,prop:n=>{selectedProp=n},stick,swordBack,bowBack,torso,cameraAngles:()=>({yaw:wyaw,pitch:wpitch,zoom:zoomDistance}),comboCamera:()=>({...comboCamera}),clearStick,combat,beginSword,beginHeavyCombo,beginBow,releaseBow,beginTraverse,beginDodge,dodgeMoves,findVault,traverseClip,runningJumpClip,airSlamClip,groundComboOriginal,chargeHoldClip,chargeReleaseClip,chargeSparks,chargeAura,swordFX,swordTip,swordOrigin,headBone,headForwardLocal,neckBone,jogRuntime,sprintRuntime,swordAsset,frontBowClip,frontDrawLength,arrowTipGlow,bowCorona,solarMotes,poseTransition:()=>poseTransition};
 // The first real frame is ready before the artwork can fade. No fixed loading delay.
 r.render(scene,cam);window.mapReady=true;window.veerLoadingReady?.();requestAnimationFrame(frame)
