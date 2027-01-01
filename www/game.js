@@ -303,12 +303,42 @@ const AIR_SOURCE_LAND=1/3,AIR_SLAM_LAND=.60,AIR_SLAM_DURATION=AIR_SLAM_LAND+airP
 const airGrip=new T.Quaternion().fromArray(airPound.grip),airGripPos=new T.Vector3(.020,.088,-.016);
 const airFootCurve=new T.NumberKeyframeTrack('air.foot',airPound.times,airPound.sourceFootHeight).createInterpolant();
 const airSample=t=>t<=AIR_SLAM_LAND?AIR_SOURCE_LAND*t/AIR_SLAM_LAND:Math.min(airPound.duration,AIR_SOURCE_LAND+t-AIR_SLAM_LAND);
+// Heavy attacks: keep the left wrist straight along the forearm and use the
+// original Veer rig's authored closed grip for the free hand. Only left-hand
+// tracks are changed; the donor arm, body, right-hand grip and timing stay intact.
+const heavyLeftPalmAxis=skeleton.bones.find(b=>b.name.endsWith('LeftHandMiddle1')).position.clone().normalize();
+const heavyLeftForearmAxis=leftHand.position.clone().normalize();
+// Exact local finger rotations sampled from the original Veer's Sword_Judgment
+// at 2.166667 s. They are rig-local and not a donor mannequin pose.
+const heavyFistValues={LeftHandMiddle1:[.12504052,-.12519503,.60714355,.77464042],LeftHandMiddle2:[.32669723,-.07587704,.65113243,.68083636],LeftHandMiddle3:[.26814256,.00374240,.36776585,.89041218],LeftHandThumb1:[-.08695195,-.43820281,.40811366,.79615381],LeftHandThumb2:[.07404252,.08783885,-.29354977,.94901558],LeftHandThumb3:[.26522565,.04055427,-.45066773,.85141606]};
+const heavyFistTracks=new Map(skeleton.bones.filter(b=>/LeftHand(?:Middle|Thumb)[123]$/.test(b.name)).map(b=>[b.name+'.quaternion',heavyFistValues[b.name.match(/LeftHand(?:Middle|Thumb)[123]$/)[0]]]));
+// Close the authored sword-grip thumb across the curled fingers, rather than
+// leaving a visible handle-sized gap in the free hand. Work in palm space.
+{
+ const thumb=skeleton.bones.filter(b=>/LeftHandThumb[123]$/.test(b.name)).sort((a,b)=>a.name.localeCompare(b.name));
+ const aim=new T.Vector3(0,1,0),desired=[null,new T.Vector3(.26,.60,.75).normalize(),new T.Vector3(.55,-.25,.80).normalize()];
+ let parent=new T.Quaternion();
+ for(let i=0;i<thumb.length;i++){
+  const key=thumb[i].name+'.quaternion',local=new T.Quaternion().fromArray(heavyFistTracks.get(key));
+  const world=parent.clone().multiply(local);
+  if(desired[i])world.premultiply(new T.Quaternion().setFromUnitVectors(aim.clone().applyQuaternion(world).normalize(),desired[i]));
+  heavyFistTracks.set(key,parent.clone().invert().multiply(world).normalize().toArray());parent=world;
+ }
+}
+function heavyHandQuaternion(bone,value){
+ const fist=heavyFistTracks.get(bone.name+'.quaternion');
+ if(fist)return fist;
+ if(bone!==leftHand)return Array.from(value);
+ const q=new T.Quaternion().fromArray(value).normalize();
+ const axis=heavyLeftPalmAxis.clone().applyQuaternion(q).normalize();
+ return q.premultiply(new T.Quaternion().setFromUnitVectors(axis,heavyLeftForearmAxis)).normalize().toArray();
+}
 function makeAirSlamClip(){
  const times=[];for(let t=0;t<AIR_SLAM_DURATION;t+=1/60)times.push(t);times.push(AIR_SLAM_DURATION);
  const root=new T.VectorKeyframeTrack('air.root',airPound.times,airPound.root.flat()).createInterpolant(),base=Array.from(root.evaluate(0)),tracks=[];
  for(const bone of skeleton.bones){const src=airPound.quaternions[bone.name]||airPound.quaternions[bone.name.replace('mixamorig','mixamorig:')];if(!src)throw Error('Missing ground-pound joint '+bone.name);
   const sampler=new T.QuaternionKeyframeTrack(bone.name+'.quaternion',airPound.times,src.flat()).createInterpolant();
-  tracks.push(new T.QuaternionKeyframeTrack(bone.name+'.quaternion',times,times.flatMap(t=>Array.from(sampler.evaluate(airSample(t))))));
+  tracks.push(new T.QuaternionKeyframeTrack(bone.name+'.quaternion',times,times.flatMap(t=>heavyHandQuaternion(bone,sampler.evaluate(airSample(t))))));
   tracks.push(new T.VectorKeyframeTrack(bone.name+'.position',times,times.flatMap(t=>{if(bone!==hipBone)return bone.position.toArray();const v=Array.from(root.evaluate(airSample(t)));v[0]=base[0];v[2]=base[2];return v})));
   tracks.push(new T.VectorKeyframeTrack(bone.name+'.scale',times,times.flatMap(()=>bone.scale.toArray())));
  }return new T.AnimationClip('Air_Sword_Slam',AIR_SLAM_DURATION,tracks)
@@ -328,7 +358,7 @@ function makeChargeClips(){
   const base=heavyRootCurve.evaluate(0).slice(),tracks=[];
   for(const bone of skeleton.bones){
    const q=source.get(bone.name);
-   tracks.push(new T.QuaternionKeyframeTrack(bone.name+'.quaternion',times,times.flatMap(t=>Array.from(q.evaluate(sample(t))))));
+   tracks.push(new T.QuaternionKeyframeTrack(bone.name+'.quaternion',times,times.flatMap(t=>heavyHandQuaternion(bone,q.evaluate(sample(t))))));
    tracks.push(new T.VectorKeyframeTrack(bone.name+'.position',times,times.flatMap(t=>{
     if(bone!==hipBone)return bone.position.toArray();
     const v=Array.from(heavyRootCurve.evaluate(sample(t)));v[0]=base[0];v[2]=base[2];return v;
@@ -1529,6 +1559,12 @@ function guideImportedCombo(){
 
 function guideSwordPose(){
  const importedActive=combat.phase==='combo',heavyActive=combat.phase==='swordCharge'||combat.phase==='swordCharged',airActive=combat.phase==='airSlam';
+ // Enforce after blend/mixer to prevent an earlier animation from reopening the fist.
+ if(heavyActive||airActive){
+  const weight=T.MathUtils.smoothstep(combat.age,0,.10);
+  for(const bone of skeleton.bones){if(bone!==leftHand&&!heavyFistTracks.has(bone.name+'.quaternion'))continue;const desired=new T.Quaternion().fromArray(heavyHandQuaternion(bone,bone.quaternion.toArray()));bone.quaternion.slerp(desired,weight).normalize()}
+ }
+
  swordPivot.position.copy(airActive?airGripPos:heavyActive?heavyGripPos:importedActive?importedGripPos:defaultSwordGripPos);swordPivot.quaternion.copy(airActive?airGrip:heavyActive?heavyGrip:importedActive?importedGrip:defaultSwordGrip);avatar.updateMatrixWorld(true);
  if(combat.phase==='swordCharge'||combat.phase==='swordCharged'){clearImportedTrail();guideChargedSword();return}
  swordFX.trailMesh.material=ordinaryTrailMaterial;swordFX.arcMesh.material=ordinaryArcMaterial;
