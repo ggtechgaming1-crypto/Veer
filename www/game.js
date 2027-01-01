@@ -75,7 +75,11 @@ const avatar=new T.Group();avatar.name='Veer';avatar.scale.setScalar(CHARACTER_S
 // Original GLB POSITION extents verified offline: y=0..1.9m.
 // A skinned scene's pre-update Box3 is not a reliable rest-height measurement.
 gltf.scene.scale.setScalar(1);gltf.scene.position.set(0,0,0);gltf.scene.updateMatrixWorld(true);
-const shadowCanvas=document.createElement('canvas');shadowCanvas.width=shadowCanvas.height=64;const sh=shadowCanvas.getContext('2d'),sg=sh.createRadialGradient(32,32,2,32,32,31);sg.addColorStop(0,'rgba(20,14,10,.42)');sg.addColorStop(1,'rgba(20,14,10,0)');sh.fillStyle=sg;sh.fillRect(0,0,64,64);const shadow=new T.Mesh(new T.PlaneGeometry(1.35,1.35),new T.MeshBasicMaterial({map:new T.CanvasTexture(shadowCanvas),transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.scale.setScalar(CHARACTER_SCALE);scene.add(shadow);
+// Existing contact shadows gain a soft sun-direction lobe and a grounded core.
+const shadowCanvas=document.createElement('canvas');shadowCanvas.width=shadowCanvas.height=96;const sh=shadowCanvas.getContext('2d');
+function shadeLobe(x,y,sx,sy,alpha){sh.save();sh.translate(x,y);sh.scale(sx,sy);const sg=sh.createRadialGradient(0,0,.08,0,0,1);sg.addColorStop(0,'rgba(25,20,17,'+alpha+')');sg.addColorStop(.43,'rgba(25,20,17,'+alpha*.56+')');sg.addColorStop(1,'rgba(25,20,17,0)');sh.fillStyle=sg;sh.fillRect(-1,-1,2,2);sh.restore()}
+shadeLobe(57,38,37,34,.15);shadeLobe(43,51,26,24,.53);
+const shadowMap=new T.CanvasTexture(shadowCanvas);const shadow=new T.Mesh(new T.PlaneGeometry(1.82,1.82),new T.MeshBasicMaterial({map:shadowMap,transparent:true,depthWrite:false}));shadow.name='Veer soft contact shadow';shadow.rotation.x=-Math.PI/2;shadow.scale.setScalar(CHARACTER_SCALE);scene.add(shadow);
 let skeleton=null;gltf.scene.traverse(o=>{if(o.isSkinnedMesh){skeleton=o.skeleton;o.frustumCulled=false}});
 // Independent game-only visual props; the source rig and original motions remain untouched.
 const swordBuffer=await(await fetch('assets/sword.glb')).arrayBuffer();
@@ -2166,7 +2170,7 @@ const stompGuardFlash=new T.Sprite(new T.SpriteMaterial({map:chargeTexture,color
 stompGuardFlash.visible=false;scene.add(stompGuardFlash);let stompGuardAge=1;
 function flashStompGuard(){stompGuardAge=0;stompGuardFlash.position.copy(enemyAimPoint);stompGuardFlash.scale.setScalar(1.5);playClang(false)}
 function updateStompGuard(dt){stompGuardAge+=dt;const u=Math.min(1,stompGuardAge/.22);stompGuardFlash.visible=u<1;stompGuardFlash.material.opacity=(1-u)*.70;stompGuardFlash.scale.setScalar(.85+u*1.2)}
-const enemyShadow=new T.Mesh(new T.PlaneGeometry(1.7,1.7),new T.MeshBasicMaterial({map:new T.CanvasTexture(shadowCanvas),transparent:true,depthWrite:false,opacity:.85}));enemyShadow.rotation.x=-Math.PI/2;enemyShadow.scale.setScalar(CHARACTER_SCALE*1.25);scene.add(enemyShadow);
+const enemyShadow=new T.Mesh(new T.PlaneGeometry(2.0,2.0),new T.MeshBasicMaterial({map:shadowMap,transparent:true,depthWrite:false,opacity:.85}));enemyShadow.name='Danav soft contact shadow';enemyShadow.rotation.x=-Math.PI/2;enemyShadow.scale.setScalar(CHARACTER_SCALE*1.25);scene.add(enemyShadow);
 function restoreEnemyPose(){enemyBones.forEach((b,i)=>{b.position.copy(enemyRest[i].p);b.quaternion.copy(enemyRest[i].q);b.scale.copy(enemyRest[i].s)})}
 function sampleEnemy(name,time){const clip=enemyClips.get(name);if(!clip)return;time=T.MathUtils.clamp(time,0,clip.duration);for(const track of enemyTracks.get(name)){const vals=track.sample.evaluate(time);if(track.prop==='quaternion')track.bone.quaternion.fromArray(vals).normalize();else if(track.prop==='position'||track.prop==='scale')track.bone[track.prop].fromArray(vals)} }
 // Alternate heavy gada swing: larger loaded shoulder turn, sweeping release, controlled recovery.
@@ -2399,6 +2403,50 @@ $('arenaMode').addEventListener('pointerup',e=>{e.preventDefault();unlockHitAudi
 
 let dodgeFocusAmount=0;
 function updateDodgeFocus(elapsed){const active=combat.phase==='dodge'&&combat.dodge?.defensive;const goal=active?.84:0;dodgeFocusAmount+=(goal-dodgeFocusAmount)*(1-Math.exp(-elapsed*(active?18:12)));$('dodgeFocus').style.opacity=dodgeFocusAmount.toFixed(3)}
+// Pose-following soft silhouette, projected along the existing sun. These
+// two tiny canvas masks replace any real-time shadow pass: 2 extra draws,
+// no depth-map renders, no model changes and no collision.
+function makePoseShadow(root,rig,scale,name){
+ const bones={},names=['Hips','Spine','Spine1','Spine2','Neck','Head','LeftArm','LeftForeArm','LeftHand','RightArm','RightForeArm','RightHand','LeftUpLeg','LeftLeg','LeftFoot','LeftToeBase','RightUpLeg','RightLeg','RightFoot','RightToeBase'];
+ for(const n of names){const bone=rig.find(b=>b.name.endsWith(n));if(bone)bones[n]=bone}
+ const segments=[['Hips','Spine2',.40],['Spine','Neck',.36],['LeftArm','RightArm',.26],['Neck','Head',.17],['LeftArm','LeftForeArm',.17],['LeftForeArm','LeftHand',.12],['RightArm','RightForeArm',.17],['RightForeArm','RightHand',.12],['Hips','LeftUpLeg',.30],['Hips','RightUpLeg',.30],['LeftUpLeg','LeftLeg',.225],['LeftLeg','LeftFoot',.16],['LeftFoot','LeftToeBase',.13],['RightUpLeg','RightLeg',.225],['RightLeg','RightFoot',.16],['RightFoot','RightToeBase',.13]];
+ const mask=document.createElement('canvas'),textureCanvas=document.createElement('canvas');mask.width=mask.height=textureCanvas.width=textureCanvas.height=128;
+ const ctx=mask.getContext('2d'),out=textureCanvas.getContext('2d'),tex=new T.CanvasTexture(textureCanvas);tex.generateMipmaps=false;tex.minFilter=tex.magFilter=T.LinearFilter;
+ const geometry=new T.PlaneGeometry(1,1,8,8);geometry.rotateX(-Math.PI/2);const attr=geometry.attributes.position,unit=Float32Array.from(attr.array);attr.setUsage(T.DynamicDrawUsage);
+ const o=new T.Mesh(geometry,new T.MeshBasicMaterial({map:tex,color:0x282520,transparent:true,opacity:.30,depthWrite:false,toneMapped:false,side:T.DoubleSide}));o.name=name+' directional pose shadow';o.frustumCulled=false;o.renderOrder=1;scene.add(o);
+ return {root,bones,segments,scale,mask,ctx,out,tex,o,unit,attr,projections:Object.fromEntries(names.map(n=>[n,new T.Vector3()])),count:0,length:0,refresh:0,extent:0,poseKey:'',world:new T.Vector3()};
+}
+const enemyShadowRig=[];enemyAsset.scene.traverse(o=>{if(o.isBone)enemyShadowRig.push(o)});
+const heroCast=makePoseShadow(avatar,skeleton.bones,1,'Veer'),enemyCast=makePoseShadow(enemy,enemyShadowRig,1.47,'Danav');
+// Position mapping follows the sign of the real sun (-80,110,45).
+function castPoint(p,y,result){const h=Math.max(0,p.y-y);result.set(p.x+h*.727,y,p.z-h*.409);return result}
+function paintPoseShadow(state,groundY,air,hero){
+ const {root,bones,segments,scale,ctx,out,mask,tex,o,unit,attr,projections}=state;
+ root.updateMatrixWorld(true);let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+ const include=v=>{minX=Math.min(minX,v.x);maxX=Math.max(maxX,v.x);minZ=Math.min(minZ,v.z);maxZ=Math.max(maxZ,v.z)};
+ for(const n in bones){state.world.setFromMatrixPosition(bones[n].matrixWorld);castPoint(state.world,groundY,projections[n]);include(projections[n])}
+ if(!Number.isFinite(minX)){o.visible=false;return}
+ // Actual sword shadow follows the existing sword (not a synthetic swing).
+ let bladeA=null,bladeB=null;if(hero&&swordAsset.scene.visible){bladeA=castPoint(swordOrigin(),groundY,new T.Vector3());bladeB=castPoint(swordTip(),groundY,new T.Vector3());include(bladeA);include(bladeB)}
+ const extent=Math.max(3.4,maxX-minX,maxZ-minZ)+2.0*scale+Math.min(1.6,air*.22),cx=(maxX+minX)*.5,cz=(maxZ+minZ)*.5,pp=128/extent;
+ state.length=Math.hypot(maxX-minX,maxZ-minZ);state.extent=extent;state.poseKey=Object.keys(bones).map(n=>`${Math.round((projections[n].x-cx)*100)},${Math.round((projections[n].z-cz)*100)}`).join(';');state.count++;
+ const X=p=>64+(p.x-cx)*pp,Z=p=>64+(p.z-cz)*pp;ctx.clearRect(0,0,128,128);ctx.strokeStyle=ctx.fillStyle='#fff';ctx.lineCap='round';ctx.lineJoin='round';
+ const line=(a,b,width)=>{ctx.lineWidth=Math.max(1,width*2*scale*pp);ctx.beginPath();ctx.moveTo(X(a),Z(a));ctx.lineTo(X(b),Z(b));ctx.stroke()};
+ for(const [a,b,w] of segments)if(bones[a]&&bones[b])line(projections[a],projections[b],w);
+ if(bones.Head){const h=projections.Head;ctx.beginPath();ctx.arc(X(h),Z(h),.29*scale*pp,0,Math.PI*2);ctx.fill()}
+ if(bladeA&&bladeB)line(bladeA,bladeB,.055);
+ out.clearRect(0,0,128,128);out.filter=`blur(${1.0+Math.min(4,air*.65)}px)`;out.drawImage(mask,0,0);out.filter='none';tex.needsUpdate=true;
+ // Follow floor and low stair treads. The shadow is clipped rather than
+ // stretched over a vertical wall or onto the rooftop collision height.
+ o.position.set(cx,groundY+.065,cz);for(let i=0;i<attr.count;i++){const x=unit[i*3]*extent,z=unit[i*3+2]*extent,h=fy(cx+x,cz+z),dy=h-groundY;attr.setXYZ(i,x,Math.abs(dy)<1.45?dy:-.55,z)}attr.needsUpdate=true;o.material.opacity=(hero?.37:.33)/(1+.20*air);o.visible=true;
+}
+function updateArenaContactShadows(elapsed){
+ const h=fy(walkPos.x,walkPos.z),heroAir=Math.max(0,avatar.position.y-h),enemyAir=Math.max(0,stompLandingLift||0),eh=fy(enemyAimPoint.x,enemyAimPoint.z);
+ shadow.position.y=h+.075;enemyShadow.position.y=eh+.075;
+ shadow.material.opacity=.90/(1+.38*heroAir);shadow.scale.setScalar(CHARACTER_SCALE*(1+.08*Math.min(3,heroAir)));if(arena.state==='stomp')enemyShadow.material.opacity=.85/(1+.20*enemyAir);
+ // Limit texture updates to 25 Hz and use already animated joint matrices.
+ for(const [s,y,a,hero] of [[heroCast,h,heroAir,true],[enemyCast,eh,enemyAir,false]]){s.refresh+=elapsed;if(s.count===0||s.refresh>=.040){s.refresh=s.refresh%.040;paintPoseShadow(s,y,a,hero)}}
+}
 // Consume the full frame interval without skipping collisions or animation
 // events. The frame loop already bounds stalls and resets on visibility changes.
 function update(dt,elapsed=dt){
@@ -2407,11 +2455,12 @@ function update(dt,elapsed=dt){
  for(let i=0;i<steps;i++)simulate(step,step);
  headAlignment.align();
  expression.update(elapsed,walkPos,combat,enemyLookPoint,arena,face);
+ updateArenaContactShadows(elapsed);
 }
 function simulate(dt,elapsed){pollGamepad(dt);updateArena(dt,elapsed);advanceSwordPress(elapsed);combatTick(dt,elapsed);moveMode(dt*combat.slow,elapsed);const rate=combat.phase==='draw'||combat.phase==='hold'?.5:1;mixer.update(combat.phase==='combo'?combat.comboDt:combat.phase==='airSlam'?combat.airDt:combat.phase==='swordCharged'?combat.chargeDt:combat.phase==='dodge'?combat.dodge?.dt??0:dt*rate);blendSnapshot(elapsed);settleVaultPose(elapsed);groundChargePose();groundFinisherPose();poseBowFeet();tensionBowDraw();updateProps();guideSwordPose();if(combat.dodge?.parry)poseParry(combat.dodge);updateChargeVisual();aimHead(elapsed);updateHeroReaction(elapsed);updateSwordFX(elapsed);updateDodgeFocus(elapsed);afterPose();handleArenaEvents();updateBowLevelHUD()}
 const renderBudget=new RenderBudget(Math.min(devicePixelRatio,1.5));let last=performance.now();function frame(t){const elapsed=Math.min(Math.max((t-last)/1000,0),.25);last=t;if(!document.hidden){const previous=renderBudget.scale,next=renderBudget.sample(elapsed);if(Math.abs(next-previous)>.001)r.setPixelRatio(next);update(elapsed);r.render(scene,cam)}requestAnimationFrame(frame)}
 document.addEventListener('visibilitychange',()=>{last=performance.now();renderBudget.resetTiming()});
-modeTo('hero');document.querySelector('[data-speed=walk]').style.background='#997348';window.mapQA={model,scene,cam,r,fy,tryStep,enemyStep,terrainClear,bodyMoveClear,bodySpace:DUEL_SPACE,bodyRadius:HERO_BODY_RADIUS,actualBodyGap:ACTUAL_BODY_GAP,stompQA:()=>({heroHits:heroStompHits,heroRecoil:heroStompRecoil?{age:heroStompRecoil.age,travel:heroStompRecoil.travel}:null,guard:arena.state==='stomp'&&arena.age<arenaStats.stompLand+arenaStats.stompWave,origin:stompOrigin?.toArray(),wave:stompWaveRing.visible,radius:stompWaveRing.scale.x,dust:stompDust.visible,lift:stompLandingLift,warning:stompWarningRing.visible,pivotOffset:stompRootOffset}),enemyParryStagger:()=>enemyParryStagger?{age:enemyParryStagger.age,travel:enemyParryStagger.travel,stepAmount:enemyParryStagger.stepAmount}:null,walkPos,modeTo,update,keys:()=>keys,triangles:villageTriangles,ground,villageFit,spawn,enemy,enemyTriangles,enemyAimPoint,enemyLookPoint,enemyStance,enemyIdleBones,arena,arenaRestart,arenaDamage,readArenaInput,renderBudget,padInput,gadaPivot,gadaAsset,gadaTriangles,enemyRightHand,arrow3:()=>({carry:arrow3Carry?{stage:arrow3Carry.stage,distance:arrow3Carry.distance,pinAge:arrow3Carry.pinAge,wall:arrow3Carry.wall?.toArray(),progress:arrow3Carry.age/arrow3Carry.duration,contactAge:arrow3Carry.contactAge,downAge:arrow3Carry.downAge,recoverAge:arrow3Carry.recoverAge}:null,stats:{...arrow3Stats},follow:!!arrow3Follow,cameraWeight:arrow3Camera.weight,impact:arrow3Impacts.map(x=>({age:x.age,point:x.point.toArray(),flash:x.sprites.map(y=>({kind:y.kind,opacity:y.o.material.opacity,scale:y.o.scale.x})),dust:x.dust.length})),shake:swordFX.shakeAge,shakePower:swordFX.shakePower}),findArrow3Wall,bowGait};
+modeTo('hero');document.querySelector('[data-speed=walk]').style.background='#997348';window.mapQA={model,scene,cam,r,fy,shadowVisualQA:()=>({hero:{count:heroCast.count,pose:heroCast.poseKey,length:heroCast.length,extent:heroCast.extent,position:heroCast.o.position.toArray(),visible:heroCast.o.visible},enemy:{count:enemyCast.count,pose:enemyCast.poseKey,length:enemyCast.length,extent:enemyCast.extent,position:enemyCast.o.position.toArray(),visible:enemyCast.o.visible},realTimeShadowMap:r.shadowMap.enabled}),tryStep,enemyStep,terrainClear,bodyMoveClear,bodySpace:DUEL_SPACE,bodyRadius:HERO_BODY_RADIUS,actualBodyGap:ACTUAL_BODY_GAP,stompQA:()=>({heroHits:heroStompHits,heroRecoil:heroStompRecoil?{age:heroStompRecoil.age,travel:heroStompRecoil.travel}:null,guard:arena.state==='stomp'&&arena.age<arenaStats.stompLand+arenaStats.stompWave,origin:stompOrigin?.toArray(),wave:stompWaveRing.visible,radius:stompWaveRing.scale.x,dust:stompDust.visible,lift:stompLandingLift,warning:stompWarningRing.visible,pivotOffset:stompRootOffset}),enemyParryStagger:()=>enemyParryStagger?{age:enemyParryStagger.age,travel:enemyParryStagger.travel,stepAmount:enemyParryStagger.stepAmount}:null,walkPos,modeTo,update,keys:()=>keys,triangles:villageTriangles,ground,villageFit,spawn,enemy,enemyTriangles,enemyAimPoint,enemyLookPoint,enemyStance,enemyIdleBones,arena,arenaRestart,arenaDamage,readArenaInput,renderBudget,padInput,gadaPivot,gadaAsset,gadaTriangles,enemyRightHand,arrow3:()=>({carry:arrow3Carry?{stage:arrow3Carry.stage,distance:arrow3Carry.distance,pinAge:arrow3Carry.pinAge,wall:arrow3Carry.wall?.toArray(),progress:arrow3Carry.age/arrow3Carry.duration,contactAge:arrow3Carry.contactAge,downAge:arrow3Carry.downAge,recoverAge:arrow3Carry.recoverAge}:null,stats:{...arrow3Stats},follow:!!arrow3Follow,cameraWeight:arrow3Camera.weight,impact:arrow3Impacts.map(x=>({age:x.age,point:x.point.toArray(),flash:x.sprites.map(y=>({kind:y.kind,opacity:y.o.material.opacity,scale:y.o.scale.x})),dust:x.dust.length})),shake:swordFX.shakeAge,shakePower:swordFX.shakePower}),findArrow3Wall,bowGait};
 window.veerQA={expression,clash,airPound,AIR_SLAM_LAND,heavyCharge,heavyWaves,heavyDebris,heavyContacts,HEAVY_IMPACT,importedCombo,importedImpactLog,importedTrailMesh,importedDustBursts,avatar,mixer,clips,actions,skeleton,play:previewMotion,speed:n=>speedName=n,mode:()=>mode,current:()=>current,shot:()=>shot,face:()=>face,swordPivot,bowPivot,legacy,rightHand,leftHand,prop:n=>{selectedProp=n},stick,swordBack,bowBack,torso,cameraAngles:()=>({yaw:wyaw,pitch:wpitch,zoom:zoomDistance}),comboCamera:()=>({...comboCamera}),clearStick,combat,beginSword,beginHeavyCombo,beginBow,releaseBow,beginTraverse,beginDodge,dodgeMoves,findVault,traverseClip,runningJumpClip,airSlamClip,groundComboOriginal,chargeHoldClip,chargeReleaseClip,chargeSparks,chargeAura,swordFX,swordTip,swordOrigin,headBone,headForwardLocal,neckBone,jogRuntime,sprintRuntime,swordAsset,frontBowClip,frontDrawLength,arrowTipGlow,bowCorona,solarMotes,bowOrb,solarParticles,bowChargeQA:()=>({level:bowLevelAt(combat.holdAge),age:combat.holdAge,orbRadius:bowOrb.scale.x,orbVisible:bowOrb.visible,red:bowOrbColor.toArray(),sources:solarSources.map(s=>({kind:s.kind,p:s.p.toArray()})),ribbons:solarMotes.visible,particles:solarParticles.visible,ribbonOpacity:solarMotes.material.opacity,particleOpacity:solarParticles.material.opacity,particleSize:solarParticles.material.size,camera:arrow3Camera.weight}),poseTransition:()=>poseTransition};
 // The first real frame is ready before the artwork can fade. No fixed loading delay.
 r.render(scene,cam);window.mapReady=true;window.veerLoadingReady?.();requestAnimationFrame(frame)

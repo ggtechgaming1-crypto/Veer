@@ -1,0 +1,7 @@
+# Dry arena and lightweight directional character shadows
+
+Base: main 142f290a7bf692a5429326aa32be53a4b3b1dd06, plus approved arena weathering. The entire deferred water pass was removed from active source: no wet patches, water shader, drops, ripples, wet-step trigger or QA. The weathered landscape.js matches the earlier approved preview byte for byte. The prior wet patch remains a private checkpoint for a future requested task; not included in this build.
+
+The existing soft contact shadow is retained and refined. Two small 128x128 canvas silhouettes follow the real animated skeleton poses, projected along the scene sun direction. The hero's actual sword endpoints contribute to its shadow. Soft edges, a grounded contact core, finite opacity and airborne fade avoid dark hard outlines. A small floor-conforming geometry follows stair treads and clips at abrupt height discontinuities. Only two additional draw objects, up to 25 texture refreshes per second; no shadow map, mirror render, postprocessing or motion blur. The original static arena, collision, environment, attacks and damage are unchanged.
+
+Test scripts/test-arena-shadow-review.cjs exercises dry arena, exact vegetation retention, hero/enemy shadow existence, pose/position changes during real walking and sword attack, and absence of realtime shadow maps and water. It checks shader/page errors and captures normal gameplay and two close-up inspection shots. Existing gameplay/collision/stomp/bow checks run again. Actual phone GPU/FPS measurement remains for a test APK.
