@@ -1,7 +1,7 @@
 name: Build Veer Android APK
 on:
   push:
-    branches: [main, veer-heavy-combo-review, veer-face-hair-review, veer-environment-pbr-review, veer-combined-review, veer-loading-screen-review, veer-stomp-defense-review, veer-arena-shadow-review]
+    branches: [main, veer-heavy-combo-review, veer-face-hair-review, veer-environment-pbr-review, veer-combined-review, veer-loading-screen-review, veer-stomp-defense-review, veer-arena-shadow-review, veer-combat-cancel-review]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,13 +22,13 @@ jobs:
           packages: 'platforms;android-34 build-tools;34.0.0'
       - name: Build and verify APK
         env:
-          VEER_CI_SUFFIX: ${{ github.ref_name == 'main' && 'ci' || github.ref_name == 'veer-face-hair-review' && 'ci.facehair' || github.ref_name == 'veer-environment-pbr-review' && 'ci.environment' || github.ref_name == 'veer-combined-review' && 'ci.combined' || github.ref_name == 'veer-loading-screen-review' && 'ci.loadingreview' || github.ref_name == 'veer-stomp-defense-review' && 'ci.stompbowreview' || github.ref_name == 'veer-arena-shadow-review' && 'ci.arenashadowreview' || 'ci.heavyreview' }}
-          VEER_CI_LABEL: ${{ github.ref_name == 'main' && 'Kingdom Veer CI Test V43' || github.ref_name == 'veer-face-hair-review' && 'Kingdom Veer Face Hair V43' || github.ref_name == 'veer-environment-pbr-review' && 'Kingdom Veer Environment V43' || github.ref_name == 'veer-combined-review' && 'Kingdom Veer Combined Review V43' || github.ref_name == 'veer-loading-screen-review' && 'Kingdom Veer Loading Review V43' || github.ref_name == 'veer-stomp-defense-review' && 'Kingdom Veer Stomp Bow Review V43' || github.ref_name == 'veer-arena-shadow-review' && 'Kingdom Veer Arena Shadow Review V43' || 'Kingdom Veer Heavy Review V43' }}
+          VEER_CI_SUFFIX: ${{ github.ref_name == 'main' && 'ci' || github.ref_name == 'veer-face-hair-review' && 'ci.facehair' || github.ref_name == 'veer-environment-pbr-review' && 'ci.environment' || github.ref_name == 'veer-combined-review' && 'ci.combined' || github.ref_name == 'veer-loading-screen-review' && 'ci.loadingreview' || github.ref_name == 'veer-stomp-defense-review' && 'ci.stompbowreview' || github.ref_name == 'veer-arena-shadow-review' && 'ci.arenashadowreview' || github.ref_name == 'veer-combat-cancel-review' && 'ci.combatcancelreview' || 'ci.heavyreview' }}
+          VEER_CI_LABEL: ${{ github.ref_name == 'main' && 'Kingdom Veer CI Test V43' || github.ref_name == 'veer-face-hair-review' && 'Kingdom Veer Face Hair V43' || github.ref_name == 'veer-environment-pbr-review' && 'Kingdom Veer Environment V43' || github.ref_name == 'veer-combined-review' && 'Kingdom Veer Combined Review V43' || github.ref_name == 'veer-loading-screen-review' && 'Kingdom Veer Loading Review V43' || github.ref_name == 'veer-stomp-defense-review' && 'Kingdom Veer Stomp Bow Review V43' || github.ref_name == 'veer-arena-shadow-review' && 'Kingdom Veer Arena Shadow Review V43' || github.ref_name == 'veer-combat-cancel-review' && 'Kingdom Veer Combat Cancel Review V43' || 'Kingdom Veer Heavy Review V43' }}
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           bash scripts/build-apk.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.ref_name == 'main' && 'Kingdom-Veer-CI-V43' || github.ref_name == 'veer-face-hair-review' && 'Kingdom-Veer-Face-Hair-V43' || github.ref_name == 'veer-environment-pbr-review' && 'Kingdom-Veer-Environment-V43' || github.ref_name == 'veer-combined-review' && 'Kingdom-Veer-Combined-Review-V43' || github.ref_name == 'veer-loading-screen-review' && 'Kingdom-Veer-Loading-Review-V43' || github.ref_name == 'veer-stomp-defense-review' && 'Kingdom-Veer-Stomp-Bow-Review-V43' || github.ref_name == 'veer-arena-shadow-review' && 'Kingdom-Veer-Arena-Shadow-Review-V43' || 'Kingdom-Veer-Heavy-Review-V43' }}
+          name: ${{ github.ref_name == 'main' && 'Kingdom-Veer-CI-V43' || github.ref_name == 'veer-face-hair-review' && 'Kingdom-Veer-Face-Hair-V43' || github.ref_name == 'veer-environment-pbr-review' && 'Kingdom-Veer-Environment-V43' || github.ref_name == 'veer-combined-review' && 'Kingdom-Veer-Combined-Review-V43' || github.ref_name == 'veer-loading-screen-review' && 'Kingdom-Veer-Loading-Review-V43' || github.ref_name == 'veer-stomp-defense-review' && 'Kingdom-Veer-Stomp-Bow-Review-V43' || github.ref_name == 'veer-arena-shadow-review' && 'Kingdom-Veer-Arena-Shadow-Review-V43' || github.ref_name == 'veer-combat-cancel-review' && 'Kingdom-Veer-Combat-Cancel-Review-V43' || 'Kingdom-Veer-Heavy-Review-V43' }}
           path: dist/*.apk
           if-no-files-found: error
