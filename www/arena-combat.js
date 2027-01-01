@@ -26,7 +26,7 @@ class ArenaCombat {
  attackRecovery(){return this.heavy?STATS.heavyRecovery:STATS.recovery}
  hitHero(input){
   if(this.result||this.mode!=='duel')return false;
-  if(input.distance>(this.heavy?STATS.heavyRange:STATS.hitRange)||Math.abs(wrap(input.targetYaw-this.lockYaw))>(this.heavy?STATS.heavyAngle:STATS.hitAngle)||!input.lineOpen){this.emit('miss');return false}
+  if((input.distance>(this.heavy?STATS.heavyRange:STATS.hitRange)&&!input.bodyContact)||Math.abs(wrap(input.targetYaw-this.lockYaw))>(this.heavy?STATS.heavyAngle:STATS.hitAngle)||!input.lineOpen){this.emit('miss');return false}
   if(input.parrying){this.lastAttackParried=true;this.heroDodges++;this.emit('parry',{heavy:this.heavy});return false}
   const vulnerable=!input.invulnerable&&!input.airborne&&this.invuln<=0;
   if(!vulnerable){if(input.invulnerable){this.heroDodges++;this.emit('perfect-dodge')}else this.emit('miss');return false}
@@ -41,7 +41,7 @@ class ArenaCombat {
   if(!this.engaged){if(this.state!=='idle')this.transition('idle');return}
   switch(this.state){
    case 'idle':case 'approach':
-    if(input.distance>STATS.near||!input.lineOpen){if(this.state!=='approach')this.transition('approach');return}
+    if((input.distance>STATS.near&&!input.bodyContact)||!input.lineOpen){if(this.state!=='approach')this.transition('approach');return}
     if(this.state!=='idle')this.transition('idle');
     if(this.cooldown>0)return;
     // Avoid repeated defensive spam. Evade only on an independent periodic cadence,

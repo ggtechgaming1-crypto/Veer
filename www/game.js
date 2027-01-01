@@ -907,6 +907,7 @@ function findVault(origin,direction){
  // At least one adjoining sample must also be raised: avoid jumping isolated one-cell noise.
  const mid=(entry+exit)*.5;if(Math.min(sample(mid,-.38),sample(mid,.38))-base<.72||Math.max(sample(mid,-.38),sample(mid,.38))-base>2.65)return null;
  const end=origin.clone().addScaledVector(direction,landing);end.y=landY;
+ if(!terrainClear(end.x,end.z,landY,HERO_BODY_RADIUS)||!heroClearOfEnemy(origin.x,origin.z,end.x,end.z))return null;
  return {entry,exit,top,end,direction:direction.clone(),length:landing};
 }
 function beginDodge(){
@@ -977,6 +978,7 @@ function beginTraverse(vault=null){
    end.copy(next)
   }
  }
+ if(!vault)safeGroundPath(start,end,HERO_BODY_RADIUS);
  const endFace=direction?Math.atan2(direction.x,direction.z):face;
  const duration=vault?1.39:JUMP_DURATION;
  const enemyHeight=enemyLookPoint.y-fy(enemyLookPoint.x,enemyLookPoint.z);
@@ -994,25 +996,71 @@ function beginAirSlam(){
  if(aim!==null){const travel=Math.hypot(prior.end.x-start.x,prior.end.z-start.z),toEnemy=enemyAimPoint.clone().sub(start).setY(0),len=Math.min(travel,Math.max(0,toEnemy.length()-1.7));
   if(len>.08){const dir=toEnemy.normalize(),baseFY=fy(start.x,start.z);let safe=start.clone();for(let d=.18;d<=len+.18;d+=.18){const p=start.clone().addScaledVector(dir,Math.min(d,len));p.y=fy(p.x,p.z);if(Math.abs(p.y-baseFY)>.62)break;safe=p}end.copy(safe)}
  }
+ safeGroundPath(start,end,HERO_BODY_RADIUS);
  const ground=end.y;
  const rise=prior.age<(JUMP_LIFT+JUMP_LAND)*.5?Math.max(start.y,prior.start.y+prior.jumpRise):start.y;
  combat.traversal={airSlam:true,start,end,ground,peak:rise,age:0,duration:AIR_SLAM_DURATION,heading,fromHeading:face,hit:false,enemyHit:false,whoosh:false,freeze:0,startedRising:rise>start.y+.04,prevBlade:null};
  combat.airSlams++;combat.airDt=0;combat.comboImpact=false;combat.airImpactPoint=null;combat.airContactPoint=null;swordFX.sweepHits=0;swordFX.trail.length=0;swordFX.arcTrail.length=0;unlockHitAudio();
  changePhase('airSlam');startSinglePose('Air_Sword_Slam',true,.14);
 }
-const DUEL_SPACE=1.36;
+// Invisible collision radii are in world units, not sword reach. Keep both
+// modes solid. Terrain is sampled with a ring rather than a point, allowing
+// gradual stairs but rejecting tall walls at the body edge.
+const HERO_BODY_RADIUS=.72,ENEMY_BODY_RADIUS=1.28,DUEL_SPACE=2.35,ACTUAL_BODY_GAP=1.80;
+const bodyRing=Array.from({length:8},(_,i)=>[Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)]);
+function terrainClear(x,z,ground,radius){
+ for(const [cx,cz] of bodyRing)if(fy(x+cx*radius,z+cz*radius)>ground+1.05)return false;
+ return true;
+}
+function bodyMoveClear(x,z,nx,nz,otherX,otherZ,minGap=DUEL_SPACE){
+ const dx=nx-x,dz=nz-z,ox=x-otherX,oz=z-otherZ;
+ const a=ox*ox+oz*oz,b=(nx-otherX)**2+(nz-otherZ)**2;
+ // If an actor is externally placed inside the circle, allow it to leave,
+ // never move further in. Otherwise reject any swept-circle intersection.
+ if(a<minGap*minGap)return b>=a-1e-7;
+ const d=dx*dx+dz*dz;
+ const t=d>1e-10?T.MathUtils.clamp(-(ox*dx+oz*dz)/d,0,1):0;
+ return (ox+t*dx)**2+(oz+t*dz)**2>=minGap*minGap-1e-7;
+}
+function bodyEnemySolid(){return !arena.result&&!arrow3Carry}
+function heroClearOfEnemy(x,z,nx,nz){
+ return !bodyEnemySolid()||bodyMoveClear(x,z,nx,nz,enemy.position.x,enemy.position.z)&&bodyMoveClear(x,z,nx,nz,enemyAimPoint.x,enemyAimPoint.z,ACTUAL_BODY_GAP);
+}
+function canGroundStep(x,z,nx,nz,radius,rise,drop){
+ const ground=fy(x,z),ny=fy(nx,nz);
+ if(ny-ground>rise||ground-ny>drop)return false;
+ if(terrainClear(nx,nz,ny,radius))return true;
+ // Permit exit from tight legacy spawn/fixtures, not a deeper wall entry.
+ return !terrainClear(x,z,ground,radius)&&ny<ground-.01;
+}
+function safeGroundPath(start,end,radius){
+ const dx=end.x-start.x,dz=end.z-start.z,len=Math.hypot(dx,dz),steps=Math.max(1,Math.ceil(len/.14));
+ let x=start.x,z=start.z;
+ for(let i=1;i<=steps;i++){
+  const nx=start.x+dx*i/steps,nz=start.z+dz*i/steps;
+  if(!canGroundStep(x,z,nx,nz,radius,.82,1.5))break;
+  x=nx;z=nz;
+ }
+ end.set(x,fy(x,z),z);
+}
+
 function reserveLanding(a,touchdown){
- if(arena.mode!=='duel'||arena.result||arrow3Carry)return;
+ if(!bodyEnemySolid())return;
  // Intersect the already terrain-checked path with the moving enemy's
  // ground circle. Leave a leap alone if it clears him before touchdown.
  const dx=a.end.x-a.start.x,dz=a.end.z-a.start.z,len=Math.hypot(dx,dz);
  if(len<.001)return;
- const x=enemy.position.x-a.start.x,z=enemy.position.z-a.start.z;
- const along=(x*dx+z*dz)/len,side=(x*dz-z*dx)/len;
- if(along<=0||Math.abs(side)>=DUEL_SPACE)return;
- const chord=Math.sqrt(DUEL_SPACE**2-side**2);
- if(along-chord>=len||along+chord<=len*touchdown)return;
- const fraction=Math.max(0,along-chord-.001)/len;
+ let limit=len;
+ for(const [cx,cz,radius] of [[enemy.position.x,enemy.position.z,DUEL_SPACE],[enemyAimPoint.x,enemyAimPoint.z,ACTUAL_BODY_GAP]]){
+  const x=cx-a.start.x,z=cz-a.start.z;
+  const along=(x*dx+z*dz)/len,side=(x*dz-z*dx)/len;
+  if(along<=0||Math.abs(side)>=radius)continue;
+  const chord=Math.sqrt(radius**2-side**2);
+  if(along-chord>=len)continue;
+  limit=Math.min(limit,Math.max(0,along-chord-.001));
+ }
+ if(limit>=len)return;
+ const fraction=limit/len;
  a.end.x=a.start.x+dx*fraction;
  a.end.z=a.start.z+dz*fraction;
  a.end.y=fy(a.end.x,a.end.z);
@@ -1195,10 +1243,21 @@ for(const type of ['contextmenu','selectstart','dragstart'])document.addEventLis
 document.addEventListener('selectionchange',()=>{const s=window.getSelection();if(s&&!s.isCollapsed)s.removeAllRanges()});
 for(const btn of document.querySelectorAll('#actions button,#zoomControls button')){btn.addEventListener('pointerdown',e=>{e.preventDefault();btn.setPointerCapture(e.pointerId);btn.classList.add('pressed');if(btn.id==='bowTest'){selectedProp='bow';if(mode!=='hero')modeTo('hero');beginBow()}else if(btn.id==='swordTest')swordPressStart(e.pointerId);else btn.onclick?.()});btn.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation()},true);for(const e of ['pointerup','pointercancel','lostpointercapture'])btn.addEventListener(e,event=>{btn.classList.remove('pressed');if(btn.id==='swordTest'){swordPressEnd(event.pointerId,e==='pointerup');if(e==='pointerup')unlockHitAudio()}if(btn.id==='bowTest'){if(e==='pointerup')releaseBow();else if(combat.held){cancelCombat();shot=false;switchAnim('Idle')}}})}
 window.addEventListener('blur',()=>{clearStick();if(combat.held){cancelCombat();shot=false;switchAnim('Idle')}});document.addEventListener('visibilitychange',()=>{if(document.hidden){clearStick();if(combat.held){cancelCombat();shot=false;switchAnim('Idle')}}});
+let stairBodyY=spawn.y,stairCameraY=spawn.y;
 let mode='hero',yaw=.24,pitch=.71,dist=116,focus=new T.Vector3(0,11,0),walkPos=spawn.clone(),wyaw=0,wpitch=0,keys={},drag=null,face=Math.PI,zoomDistance=4.7;
 $('zoomIn').onclick=()=>{zoomDistance=T.MathUtils.clamp(zoomDistance*.62,.62,10)};$('zoomOut').onclick=()=>{zoomDistance=T.MathUtils.clamp(zoomDistance/.62,.62,10)};
-function reset(){clearStick();cancelCombat();resetComboCamera();yaw=.24;pitch=.71;dist=116;focus.set(0,11,0);walkPos.copy(spawn);wyaw=0;wpitch=0;zoomDistance=4.7;face=Math.PI;avatar.position.copy(walkPos);avatar.rotation.set(0,face,0);shot=false;switchAnim('Idle');resetArena()}
-function tryStep(dx,dz){if(Math.abs(dx)+Math.abs(dz)<1e-7)return true;let nx=walkPos.x+dx,nz=walkPos.z+dz;if(Math.abs(nx)>245||Math.abs(nz)>245)return false;const ny=fy(nx,nz);if(arena.mode==='duel'&&!arena.result&&walkPos.y-ny<.8&&Math.hypot(nx-enemy.position.x,nz-enemy.position.z)<DUEL_SPACE&&Math.hypot(nx-enemy.position.x,nz-enemy.position.z)<Math.hypot(walkPos.x-enemy.position.x,walkPos.z-enemy.position.z))return false;if(ny-walkPos.y>.82||walkPos.y-ny>1.5)return false;walkPos.set(nx,ny,nz);return true}
+function reset(){clearStick();cancelCombat();resetComboCamera();yaw=.24;pitch=.71;dist=116;focus.set(0,11,0);walkPos.copy(spawn);stairBodyY=stairCameraY=spawn.y;wyaw=0;wpitch=0;zoomDistance=4.7;face=Math.PI;avatar.position.copy(walkPos);avatar.rotation.set(0,face,0);shot=false;switchAnim('Idle');resetArena()}
+function tryStep(dx,dz){
+ if(Math.abs(dx)+Math.abs(dz)<1e-7)return true;
+ const steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.14));let moved=false;
+ for(let i=0;i<steps;i++){
+  const x=walkPos.x,z=walkPos.z,nx=x+dx/steps,nz=z+dz/steps;
+  if(Math.abs(nx)>245||Math.abs(nz)>245||!canGroundStep(x,z,nx,nz,HERO_BODY_RADIUS,.82,1.5))return moved;
+  if(!heroClearOfEnemy(x,z,nx,nz))return moved;
+  walkPos.set(nx,fy(nx,nz),nz);moved=true;
+ }
+ return true;
+}
 function modeTo(m){mode=m;reset();$('status').textContent='';}
 $('orbit').onclick=()=>modeTo('orbit');$('expand').onclick=()=>{modeTo('orbit');focus.set(0,8,0);dist=520;pitch=1.15;yaw=.1;$('status').textContent='Expansion view • soil and grass on all four sides'};$('walk').onclick=()=>modeTo('hero');$('reset').onclick=reset;
 window.addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true});window.addEventListener('keyup',e=>{keys[e.key.toLowerCase()]=false});window.addEventListener('blur',()=>keys={});
@@ -1247,7 +1306,16 @@ function moveMode(dt,elapsed=dt){let {x,z,analog:usingAnalog}=movementInput();
  if(!shot&&!arena.result){const len=Math.max(1,Math.hypot(x,z)),dx=(x*Math.cos(wyaw)-z*Math.sin(wyaw))*dt*chosen.speed*CHARACTER_SCALE*analogStrength/len,dz=(-x*Math.sin(wyaw)-z*Math.cos(wyaw))*dt*chosen.speed*CHARACTER_SCALE*analogStrength/len;const before=walkPos.clone(),travel=new T.Vector3(dx,0,dz);const dir=travel.lengthSq()>1e-6?travel.clone().normalize():null;
   const vault=combat.vaultCooldown<=0&&dir&&Math.abs(angleDelta(Math.atan2(dir.x,dir.z),face))<.65?findVault(walkPos,dir):null;
   if(vault)beginTraverse(vault);else{tryStep(dx,0);tryStep(0,dz);const moved=walkPos.distanceTo(before)>1e-5;if(moved){const target=Math.atan2(dx,dz),delta=Math.atan2(Math.sin(target-face),Math.cos(target-face));face+=delta*Math.min(1,dt*13);switchAnim(chosen.name)}else switchAnim('Idle');}}
- avatar.position.copy(walkPos);if(combat.phase==='combo')avatar.position.y+=combat.comboFlourish;avatar.rotation.y=face;shadow.position.set(walkPos.x,fy(walkPos.x,walkPos.z)+.035,walkPos.z);
+ const locomotion=!shot&&!combat.traversal&&!arena.result&&combat.phase==='idle';
+ const stepHeight=walkPos.y;
+ // Height-grid stair edges are discrete. Keep physical collision on the
+ // real height map, but ease the body and camera through each small riser.
+ // Never delay jump, vault, dodge or hit poses.
+ if(locomotion&&Math.abs(stepHeight-stairBodyY)<.85){
+  stairBodyY=T.MathUtils.clamp(T.MathUtils.lerp(stairBodyY,stepHeight,1-Math.exp(-elapsed*22)),stepHeight-.12,stepHeight+.12);
+  stairCameraY=T.MathUtils.clamp(T.MathUtils.lerp(stairCameraY,stepHeight,1-Math.exp(-elapsed*12)),stepHeight-.38,stepHeight+.38);
+ }else stairBodyY=stairCameraY=stepHeight;
+ avatar.position.copy(walkPos);avatar.position.y=stairBodyY;if(combat.phase==='combo')avatar.position.y+=combat.comboFlourish;avatar.rotation.y=face;shadow.position.set(walkPos.x,fy(walkPos.x,walkPos.z)+.035,walkPos.z);
  updateComboCamera(elapsed);const autoZoomWeight=T.MathUtils.smoothstep(zoomDistance,1.0,3.8);
  const d=zoomDistance*(1-.24*combat.cameraFocus)*(1-comboCamera.zoom*autoZoomWeight),close=1-T.MathUtils.smoothstep(d,.65,4.7),targetY=T.MathUtils.lerp(1.25,1.69,close),pitchFactor=Math.min(1,d/4.7),h=targetY+1.1*pitchFactor+wpitch*3.2*pitchFactor;
  // Subtle right shoulder offset in normal play; retain original close bow framing.
@@ -1257,7 +1325,7 @@ function moveMode(dt,elapsed=dt){let {x,z,analog:usingAnalog}=movementInput();
  closeDuelFrame+=(framingTarget-closeDuelFrame)*(1-Math.exp(-elapsed*4));
  const meleeFraming=combat.cameraFocus>.001?0:closeDuelFrame;const shoulder=(.10+.38*combat.cameraFocus+.13*meleeFraming)*CHARACTER_SCALE,viewYaw=wyaw+.10+.29*combat.cameraFocus+.12*meleeFraming+comboCamera.right;
  // Let the player rise in frame while keeping nearby ground visible.
- const followY=walkPos.y-(combat.traversal?.lift||0)*.58*pitchFactor;
+ const followY=stairCameraY-(combat.traversal?.lift||0)*.58*pitchFactor;
  cam.position.set(walkPos.x+Math.sin(viewYaw)*d*1.78+Math.cos(wyaw)*shoulder,followY+h*CHARACTER_SCALE-.72*T.MathUtils.smoothstep(Math.abs(comboCamera.right),.10,1.15),walkPos.z+Math.cos(viewYaw)*d*1.78-Math.sin(wyaw)*shoulder);
  const ch=fy(cam.position.x,cam.position.z);cam.position.y=Math.max(cam.position.y,ch+.55);cam.lookAt(walkPos.x+Math.cos(wyaw)*shoulder+Math.sin(comboCamera.heading)*comboCamera.forward,followY+(targetY+wpitch*pitchFactor)*CHARACTER_SCALE+comboCamera.up,walkPos.z-Math.sin(wyaw)*shoulder+Math.cos(comboCamera.heading)*comboCamera.forward);const fov=62-18*combat.cameraFocus;if(Math.abs(cam.fov-fov)>.03){cam.fov=fov;cam.updateProjectionMatrix()}updateArrow3Camera(elapsed);
  }}
@@ -1746,6 +1814,7 @@ clashSparks.frustumCulled=false;
 clashSparks.renderOrder=clashFlash.renderOrder=12;
 scene.add(clashSparks,clashFlash);
 function resetClash(){
+ enemyParryStagger=null;enemyStaggerGroundOffset=0;
  clash.age=1;
  clashSparks.visible=clashFlash.visible=false;
  swordFX.shakeAge=99;
@@ -1776,6 +1845,7 @@ function startClash(point,heavy,gap){
   v.set(Math.random()-.5,Math.random()-.34,Math.random()-.5).normalize().multiplyScalar((heavy?7:6)+Math.random()*8);
  }
  playClang(heavy);
+ beginEnemyParryStagger(heavy);
  swordFX.shakeAge=0;swordFX.shakePower=heavy?1.05:.72;
 }
 function updateClash(dt){
@@ -1870,7 +1940,95 @@ function sampleEnemy(name,time){const clip=enemyClips.get(name);if(!clip)return;
 // Alternate heavy gada swing: larger loaded shoulder turn, sweeping release, controlled recovery.
 function heavyGadaPose(u){const load=Math.sin(Math.PI*T.MathUtils.clamp(u/.66,0,1)),follow=Math.sin(Math.PI*T.MathUtils.clamp((u-.40)/.60,0,1));for(const b of enemyBones){let x=0,y=0,z=0;if(/Spine2$/.test(b.name)){y=-.37*load+.43*follow;z=.09*load-.1*follow}else if(/RightArm$/.test(b.name)){x=-.22*load+.19*follow;z=.34*load-.23*follow}else if(/RightForeArm$/.test(b.name)){x=.18*load-.16*follow}else if(/Head$/.test(b.name)){y=.13*load-.13*follow}if(x||y||z)b.quaternion.multiply(recoilQuat.setFromEuler(new T.Euler(x,y,z)))}}
 function enemyFallPose(u){for(const b of enemyBones){let x=0,y=0,z=0;if(/LeftLeg$/.test(b.name))x=.28*u;else if(/RightLeg$/.test(b.name))x=.42*u;else if(/UpLeg$/.test(b.name))x=-.14*u;else if(/LeftArm$/.test(b.name))z=.20*u;else if(/RightArm$/.test(b.name))z=-.15*u;else if(/ForeArm$/.test(b.name))x=.19*u;else if(/Head$/.test(b.name))z=-.16*u;else if(/Spine2$/.test(b.name))x=.13*u;if(x||y||z)b.quaternion.multiply(recoilQuat.setFromEuler(new T.Euler(x,y,z)))}}
-function enemyStep(dx,dz){const x=enemy.position.x,z=enemy.position.z,ground=fy(x,z),next=fy(x+dx,z+dz);if(Math.abs(next-ground)>.42||Math.abs(x+dx)>240||Math.abs(z+dz)>240)return false;enemy.position.x+=dx;enemy.position.z+=dz;enemy.position.y+=next-ground;return true}
+// Shared parry-impact reaction for enemy rigs. Only an actual weapon clash
+// starts it; empty guards and ordinary dodges do not push enemies.
+let enemyParryStagger=null,enemyStaggerGroundOffset=0;
+const enemyStaggerFeet=enemyBones.filter(b=>/(Foot|ToeBase)$/.test(b.name));
+const enemyStaggerFootPoint=new T.Vector3();
+function enemyFootGap(){
+ let min=Infinity;
+ for(const b of enemyStaggerFeet){b.getWorldPosition(enemyStaggerFootPoint);min=Math.min(min,enemyStaggerFootPoint.y-fy(enemyStaggerFootPoint.x,enemyStaggerFootPoint.z))}
+ return min;
+}
+// Preserve the existing idle toe clearance instead of sinking the mesh.
+const enemyStaggerFootRest=enemyFootGap();
+function clearEnemyStaggerFloor(){if(enemyStaggerGroundOffset){enemy.position.y-=enemyStaggerGroundOffset;enemyStaggerGroundOffset=0}}
+function plantEnemyStaggerFeet(){
+ if(!enemyParryStagger||!Number.isFinite(enemyStaggerFootRest))return;
+ const gap=enemyFootGap();
+ if(!Number.isFinite(gap))return;
+ const correction=T.MathUtils.clamp(enemyStaggerFootRest-gap,-.72,.32);
+ // Blend out on the final small recovery interval.
+ const weight=1-T.MathUtils.smoothstep(enemyParryStagger.age/enemyParryStagger.duration,.84,1);
+ enemyStaggerGroundOffset=correction*weight;enemy.position.y+=enemyStaggerGroundOffset;enemy.updateMatrixWorld(true);
+}
+function beginEnemyParryStagger(heavy){
+ if(arena.result||arena.mode!=='duel')return;
+ const dir=new T.Vector3(enemyAimPoint.x-walkPos.x,0,enemyAimPoint.z-walkPos.z);
+ if(dir.lengthSq()<.0001)dir.set(-Math.sin(enemy.rotation.y),0,-Math.cos(enemy.rotation.y));else dir.normalize();
+ enemyParryStagger={age:0,duration:heavy?.72:.60,distance:heavy?1.12:.84,dir,travel:0,stepAmount:0};
+}
+// Preserve weapon attachment and original body rig; use the same backwards
+// gait/recoil envelope with the existing Walking clip on any compatible rig.
+function advanceEnemyParryStagger(dt){
+ const st=enemyParryStagger;if(!st)return;
+ if(arena.result||arrow3Carry||arena.state==='hurt'){enemyParryStagger=null;return}
+ const old=st.age;st.age=Math.min(st.duration,old+dt);
+ const ease=t=>T.MathUtils.smoothstep(t/st.duration,0,1);
+ const progress=st.distance*(ease(st.age)-ease(old));
+ const x=enemy.position.x,z=enemy.position.z;
+ if(progress>1e-6)enemyStep(st.dir.x*progress,st.dir.z*progress);
+ const moved=Math.max(0,(enemy.position.x-x)*st.dir.x+(enemy.position.z-z)*st.dir.z);
+ st.travel+=moved;st.stepAmount=progress>1e-6?T.MathUtils.clamp(moved/progress,0,1):0;
+ if(st.age>=st.duration-1e-6){enemyParryStagger=null;return}
+}
+function poseEnemyParryStagger(){
+ const st=enemyParryStagger;if(!st)return;
+ const u=st.age/st.duration,envelope=T.MathUtils.smoothstep(u,0,.14)*(1-T.MathUtils.smoothstep(u,.68,1));
+ const clip=enemyClips.get('Walking'),tracks=enemyTracks.get('Walking');
+ if(clip&&tracks&&st.stepAmount>.05){
+  const time=clip.duration*(1-T.MathUtils.clamp(st.travel/st.distance,0,1));
+  for(const track of tracks)if(track.prop==='quaternion'&&/(UpLeg|Leg|Foot|ToeBase)$/.test(track.bone.name)){
+   recoilQuat.fromArray(track.sample.evaluate(time)).normalize();
+   track.bone.quaternion.slerp(recoilQuat,envelope*st.stepAmount*.75);
+  }
+ }
+ // A sharp upper body jolt, a short side-to-side recovery, then settle.
+ const kick=Math.sin(Math.PI*Math.min(1,u/.48))*(1-u),sway=Math.sin(u*Math.PI*2)*envelope;
+ for(const b of enemyBones){
+  let x=0,y=0,z=0;
+  if(/Spine1$|Spine2$/.test(b.name)){x=-.27*kick;z=.12*sway}
+  else if(/Head$/.test(b.name)){x=-.16*kick;z=-.09*sway}
+  else if(/RightArm$/.test(b.name)){x=-.20*kick;z=.22*envelope}
+  else if(/LeftArm$/.test(b.name)){z=-.17*envelope}
+  if(x||y||z)b.quaternion.multiply(recoilQuat.setFromEuler(new T.Euler(x,y,z)));
+ }
+}
+function enemyStep(dx,dz){
+ const steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.14));let moved=false;
+ for(let i=0;i<steps;i++){
+  const x=enemy.position.x,z=enemy.position.z,nx=x+dx/steps,nz=z+dz/steps;
+  if(Math.abs(nx)>240||Math.abs(nz)>240||!canGroundStep(x,z,nx,nz,ENEMY_BODY_RADIUS,.42,.42))return moved;
+  if(bodyEnemySolid()&&(!bodyMoveClear(x,z,nx,nz,walkPos.x,walkPos.z)||!bodyMoveClear(enemyAimPoint.x,enemyAimPoint.z,enemyAimPoint.x+nx-x,enemyAimPoint.z+nz-z,walkPos.x,walkPos.z,ACTUAL_BODY_GAP)))return moved;
+  enemy.position.x=nx;enemy.position.z=nz;enemy.position.y+=fy(nx,nz)-fy(x,z);moved=true;
+ }
+ return true;
+}
+// A rig's animated chest is not its actor pivot. When a live pose shifts
+// toward the player, resolve the remaining horizontal penetration along
+// the same safe terrain-limited movement directions.
+function separateAnimatedBodies(){
+ if(!bodyEnemySolid()||Math.hypot(enemy.position.x-walkPos.x,enemy.position.z-walkPos.z)<DUEL_SPACE-.03)return;
+ if(walkPos.y-fy(walkPos.x,walkPos.z)>3.9)return;
+ let dx=enemyAimPoint.x-walkPos.x,dz=enemyAimPoint.z-walkPos.z,len=Math.hypot(dx,dz);
+ if(len>=ACTUAL_BODY_GAP-.001||len<.001)return;
+ const need=ACTUAL_BODY_GAP-len+.015,ux=dx/len,uz=dz/len,oldX=enemy.position.x,oldZ=enemy.position.z;
+ enemyStep(ux*need,uz*need);
+ const moved=(enemy.position.x-oldX)*ux+(enemy.position.z-oldZ)*uz;
+ if(moved>.0001){enemy.updateMatrixWorld(true);if(enemyChest)enemyChest.getWorldPosition(enemyAimPoint);if(enemyHead)enemyHead.getWorldPosition(enemyLookPoint)}
+ const left=Math.max(0,need-moved);
+ if(left>.001)tryStep(-ux*left,-uz*left);
+}
 function clearArenaFX(){resetClash();clearHeavyEffects();for(const i of arrow3Impacts)clearArrow3Impact(i);arrow3Impacts.length=0;if(arrow3Carry){removeArrow3(arrow3Carry.f);arrow3Carry=null}if(arrow3Follow){removeArrow3(arrow3Follow);arrow3Follow=null}arrow3Camera.weight=0;arrow3Camera.ready=false;for(const d of arrow3Debris){scene.remove(d.mesh);d.mesh.geometry.dispose();d.mesh.material.dispose()}arrow3Debris.length=0;for(const w of swordFX.verticalWaves){scene.remove(w.mesh);w.mesh.material.dispose()}swordFX.verticalWaves.length=0;for(const f of combat.flights)scene.remove(f.mesh);combat.flights.length=0;for(const e of combat.hitFX){scene.remove(e.flash);e.flash.material.dispose()}combat.hitFX.length=0;for(const e of swordFX.redBursts){scene.remove(e.particles);e.particles.geometry.dispose();e.particles.material.dispose()}swordFX.redBursts.length=0;enemyRing.visible=enemyWarning.visible=enemyShockWave.visible=enemyDust.visible=false;enemyImpactAge=1;closeDuelFrame=0;swordFX.impact=null;swordFX.dust.visible=false;feedbackTime=0;arenaFeedback.textContent='';heroDamageFX.style.opacity='0'}
 function resetArena(){gadaDrop=null;restoreGadaGrip();arena.reset();arenaEventIndex=0;enemy.position.copy(enemyHome);enemy.rotation.set(0,0,0);restoreEnemyPose();enemyVisualState='idle';enemyPoseAge=0;enemyPoseStart=null;enemyDeathAge=heroDeathAge=0;enemyWalkClock=0;enemyIdleTime=0;updateEnemyIdle(0);arenaResult.hidden=true;clearArenaFX();updateArenaHUD(0)}
 function arenaRestart(modeName=arena.mode,difficulty='normal'){arena.setMode(modeName);modeTo('hero');arena.difficulty=difficulty;arenaMode.textContent=arena.mode==='practice'?'PRACTICE':'DUEL';arenaMode.setAttribute('aria-pressed',arena.mode==='practice'?'true':'false');updateArenaHUD(0)}
@@ -1889,7 +2047,8 @@ function refreshComboAim(heading,old,next,dt){if(!heading)return;const goal=swor
 // projectile target and can swing past Veer during a close attack.
 function readArenaInput(){const v=walkPos.clone().sub(enemy.position),dist=Math.hypot(v.x,v.z),targetYaw=dist<.35?enemy.rotation.y:Math.atan2(v.x,v.z),enemyFloor=fy(enemy.position.x,enemy.position.z),heroFloor=fy(walkPos.x,walkPos.z),dodge=combat.dodge;
  let lineOpen=Math.abs(enemyFloor-heroFloor)<.8;for(let i=1;i<5&&lineOpen;i++){const f=i/5,h=fy(T.MathUtils.lerp(enemy.position.x,walkPos.x,f),T.MathUtils.lerp(enemy.position.z,walkPos.z,f));if(h>Math.max(enemyFloor,heroFloor)+.65)lineOpen=false}
- return{distance:dist,aggroDistance:Math.hypot(walkPos.x-enemyAimPoint.x,walkPos.z-enemyAimPoint.z),targetYaw,facing:enemy.rotation.y,lineOpen,parrying:!!dodge?.parry&&dodge.age<dodge.guardEnd,invulnerable:combat.phase==='dodge'&&dodge&&!dodge.parry&&(dodge.defensive||dodge.age>=.035)&&dodge.age<Math.min(.76,dodge.duration*.75),airborne:walkPos.y-heroFloor>1.05};}
+ const coreDistance=Math.hypot(walkPos.x-enemyAimPoint.x,walkPos.z-enemyAimPoint.z);
+ return{distance:dist,aggroDistance:coreDistance,bodyContact:dist<4.2&&coreDistance<=ACTUAL_BODY_GAP+.16,targetYaw,facing:enemy.rotation.y,lineOpen,parrying:!!dodge?.parry&&dodge.age<dodge.guardEnd,invulnerable:combat.phase==='dodge'&&dodge&&!dodge.parry&&(dodge.defensive||dodge.age>=.035)&&dodge.age<Math.min(.76,dodge.duration*.75),airborne:walkPos.y-heroFloor>1.05};}
 function handleArenaEvents(){for(;arenaEventIndex<arena.events.length;arenaEventIndex++){
  const e=arena.events[arenaEventIndex];if(e.type==='enemy-hit'){arenaFeedback.textContent='−'+e.damage;feedbackTime=.55}
  if(e.type==='warning'){arenaFeedback.textContent=e.heavy?'HEAVY ATTACK':'DODGE!';feedbackTime=.8;playEnemyCue(e.heavy)}
@@ -1938,7 +2097,7 @@ function updateArenaHUD(elapsed){
  textIfChanged(level,aiming?(combat.holdAge>=BOW3_HOLD-1e-6?'BOW LV 3 • READY':combat.holdAge>=1.55?'BOW LV 2':'BOW LV 1'):'');
  feedbackTime=Math.max(0,feedbackTime-elapsed);if(!feedbackTime)textIfChanged(arenaFeedback,'');heroDamageFX.style.opacity=(arena.heroHurt*.8).toFixed(2);if(lastDisplayedHeroHP>arena.heroHP)pulseHealth($('heroHealth'));lastDisplayedHeroHP=arena.heroHP;arenaHeroBar.style.transform='scaleX('+arena.heroHP/arenaStats.hero+')';updateEnemyHealthLayers();textIfChanged($('heroHPText'),Math.ceil(arena.heroHP/arenaStats.hero*100)+'%');textIfChanged(arenaStatus,arena.mode==='practice'?'TRAINING • NO DAMAGE':arena.result?'':arena.state==='windup'?'INCOMING ATTACK':arena.state==='recover'||arena.state==='hurt'?'COUNTER NOW':arena.state==='evade'?'DANAV EVADING':arena.engaged?'DUEL':'APPROACH THE DANAV');const cls=arena.state==='windup'?'warn':arena.state==='recover'||arena.state==='hurt'?'counter':'';if(arenaStatus.className!==cls)arenaStatus.className=cls}
 function updateArena(dt,elapsed){
- if(mode!=='hero')return;if(arrow3Carry&&advanceArrow3Carry(elapsed)){handleArenaEvents();updateArenaHUD(elapsed);updateArrow3Debris(elapsed);return}updateArrow3Debris(elapsed);const sim=dt*combat.slow,input=readArenaInput();arena.tick(sim,input);
+ if(mode!=='hero')return;clearEnemyStaggerFloor();if(arrow3Carry&&advanceArrow3Carry(elapsed)){handleArenaEvents();updateArenaHUD(elapsed);updateArrow3Debris(elapsed);return}updateArrow3Debris(elapsed);const sim=dt*combat.slow,input=readArenaInput();arena.tick(sim,input);
  const state=arena.mode==='practice'?'idle':arena.state;
  let walking=false;
  if(state==='approach'&&input.distance>arenaStats.near&&input.lineOpen){const step=Math.min(arenaStats.approachSpeed*sim,Math.max(0,input.distance-arenaStats.near+.001));walking=enemyStep(Math.sin(input.targetYaw)*step,Math.cos(input.targetYaw)*step);if(walking)enemyWalkClock+=sim;}
@@ -1965,7 +2124,8 @@ function updateArena(dt,elapsed){
  else updateEnemyIdle(sim);
  if(arena.enemyHurt>0&&state!=='defeated'){const w=Math.sin(Math.PI*T.MathUtils.clamp(arena.enemyHurt/.48,0,1));for(const b of enemyBones){if(/Spine1$|Spine2$/.test(b.name))b.quaternion.multiply(recoilQuat.setFromEuler(new T.Euler(-.16*w,.15*w,.09*w)));if(/Head$/.test(b.name))b.quaternion.multiply(recoilQuat.setFromEuler(new T.Euler(-.14*w,0,-.07*w)))}}
  if(enemyPoseStart){const w=T.MathUtils.smoothstep(enemyPoseAge,0,.16);enemyBones.forEach((b,i)=>{b.position.lerp(enemyPoseStart[i].p,1-w);b.quaternion.slerp(enemyPoseStart[i].q,1-w);b.scale.lerp(enemyPoseStart[i].s,1-w)});if(w>=1)enemyPoseStart=null;}
- advanceGadaDrop(elapsed);enemy.updateMatrixWorld(true);if(enemyChest)enemyChest.getWorldPosition(enemyAimPoint);if(enemyHead)enemyHead.getWorldPosition(enemyLookPoint);
+ advanceEnemyParryStagger(sim);poseEnemyParryStagger();
+ advanceGadaDrop(elapsed);enemy.updateMatrixWorld(true);plantEnemyStaggerFeet();if(enemyChest)enemyChest.getWorldPosition(enemyAimPoint);if(enemyHead)enemyHead.getWorldPosition(enemyLookPoint);separateAnimatedBodies();
  enemyShadow.position.set(enemyAimPoint.x,fy(enemyAimPoint.x,enemyAimPoint.z)+.035,enemyAimPoint.z);enemyShadow.visible=true;if(state==='defeated'){enemyShadow.scale.set(3.2,1.25,1);enemyShadow.rotation.set(-Math.PI/2,0,-enemy.rotation.y);enemyShadow.material.opacity=.72}else{enemyShadow.scale.setScalar(CHARACTER_SCALE*1.25);enemyShadow.rotation.set(-Math.PI/2,0,0);enemyShadow.material.opacity=.85}
  const warning=state==='windup';enemyWarning.visible=warning;enemyRing.visible=warning;
  if(warning){const u=T.MathUtils.clamp(arena.age/arena.windupDuration(),0,1),range=arena.heavy?arenaStats.heavyRange:arenaStats.hitRange;enemyRing.position.set(enemy.position.x,fy(enemy.position.x,enemy.position.z)+.045,enemy.position.z);enemyRing.rotation.set(-Math.PI/2,0,arena.lockYaw-Math.PI/2);enemyRing.scale.setScalar(range);enemyRing.geometry=arena.heavy?enemyRingHeavy:enemyRingNormal;enemyRing.material.color.setHex(arena.heavy?0xf55b40:0xe8a54b);enemyRing.material.opacity=.20+.55*u;enemyWarning.position.copy(enemyLookPoint).add(new T.Vector3(0,.45,0));enemyWarning.material.opacity=.35+.65*u;enemyWarning.scale.setScalar(.58+.26*u)}
@@ -1988,7 +2148,7 @@ function update(dt,elapsed=dt){
 function simulate(dt,elapsed){pollGamepad(dt);updateArena(dt,elapsed);advanceSwordPress(elapsed);combatTick(dt,elapsed);moveMode(dt*combat.slow,elapsed);const rate=combat.phase==='draw'||combat.phase==='hold'?.5:1;mixer.update(combat.phase==='combo'?combat.comboDt:combat.phase==='airSlam'?combat.airDt:combat.phase==='swordCharged'?combat.chargeDt:combat.phase==='dodge'?combat.dodge?.dt??0:dt*rate);blendSnapshot(elapsed);settleVaultPose(elapsed);groundChargePose();groundFinisherPose();poseBowFeet();tensionBowDraw();updateProps();guideSwordPose();if(combat.dodge?.parry)poseParry(combat.dodge);updateChargeVisual();aimHead(elapsed);updateHeroReaction(elapsed);updateSwordFX(elapsed);updateDodgeFocus(elapsed);afterPose();handleArenaEvents()}
 const renderBudget=new RenderBudget(Math.min(devicePixelRatio,1.5));let last=performance.now();function frame(t){const elapsed=Math.min(Math.max((t-last)/1000,0),.25);last=t;if(!document.hidden){const previous=renderBudget.scale,next=renderBudget.sample(elapsed);if(Math.abs(next-previous)>.001)r.setPixelRatio(next);update(elapsed);r.render(scene,cam)}requestAnimationFrame(frame)}
 document.addEventListener('visibilitychange',()=>{last=performance.now();renderBudget.resetTiming()});
-modeTo('hero');document.querySelector('[data-speed=walk]').style.background='#997348';window.mapQA={model,scene,cam,r,fy,tryStep,walkPos,modeTo,update,keys:()=>keys,triangles:villageTriangles,ground,villageFit,spawn,enemy,enemyTriangles,enemyAimPoint,enemyLookPoint,enemyStance,enemyIdleBones,arena,arenaRestart,arenaDamage,readArenaInput,renderBudget,padInput,gadaPivot,gadaAsset,gadaTriangles,enemyRightHand,arrow3:()=>({carry:arrow3Carry?{stage:arrow3Carry.stage,distance:arrow3Carry.distance,pinAge:arrow3Carry.pinAge,wall:arrow3Carry.wall?.toArray(),progress:arrow3Carry.age/arrow3Carry.duration,contactAge:arrow3Carry.contactAge,downAge:arrow3Carry.downAge,recoverAge:arrow3Carry.recoverAge}:null,stats:{...arrow3Stats},follow:!!arrow3Follow,cameraWeight:arrow3Camera.weight,impact:arrow3Impacts.map(x=>({age:x.age,point:x.point.toArray(),flash:x.sprites.map(y=>({kind:y.kind,opacity:y.o.material.opacity,scale:y.o.scale.x})),dust:x.dust.length})),shake:swordFX.shakeAge,shakePower:swordFX.shakePower}),findArrow3Wall,bowGait};
+modeTo('hero');document.querySelector('[data-speed=walk]').style.background='#997348';window.mapQA={model,scene,cam,r,fy,tryStep,enemyStep,terrainClear,bodyMoveClear,bodySpace:DUEL_SPACE,bodyRadius:HERO_BODY_RADIUS,actualBodyGap:ACTUAL_BODY_GAP,enemyParryStagger:()=>enemyParryStagger?{age:enemyParryStagger.age,travel:enemyParryStagger.travel,stepAmount:enemyParryStagger.stepAmount}:null,walkPos,modeTo,update,keys:()=>keys,triangles:villageTriangles,ground,villageFit,spawn,enemy,enemyTriangles,enemyAimPoint,enemyLookPoint,enemyStance,enemyIdleBones,arena,arenaRestart,arenaDamage,readArenaInput,renderBudget,padInput,gadaPivot,gadaAsset,gadaTriangles,enemyRightHand,arrow3:()=>({carry:arrow3Carry?{stage:arrow3Carry.stage,distance:arrow3Carry.distance,pinAge:arrow3Carry.pinAge,wall:arrow3Carry.wall?.toArray(),progress:arrow3Carry.age/arrow3Carry.duration,contactAge:arrow3Carry.contactAge,downAge:arrow3Carry.downAge,recoverAge:arrow3Carry.recoverAge}:null,stats:{...arrow3Stats},follow:!!arrow3Follow,cameraWeight:arrow3Camera.weight,impact:arrow3Impacts.map(x=>({age:x.age,point:x.point.toArray(),flash:x.sprites.map(y=>({kind:y.kind,opacity:y.o.material.opacity,scale:y.o.scale.x})),dust:x.dust.length})),shake:swordFX.shakeAge,shakePower:swordFX.shakePower}),findArrow3Wall,bowGait};
 window.veerQA={expression,clash,airPound,AIR_SLAM_LAND,heavyCharge,heavyWaves,heavyDebris,heavyContacts,HEAVY_IMPACT,importedCombo,importedImpactLog,importedTrailMesh,importedDustBursts,avatar,mixer,clips,actions,skeleton,play:previewMotion,speed:n=>speedName=n,mode:()=>mode,current:()=>current,shot:()=>shot,face:()=>face,swordPivot,bowPivot,legacy,rightHand,leftHand,prop:n=>{selectedProp=n},stick,swordBack,bowBack,torso,cameraAngles:()=>({yaw:wyaw,pitch:wpitch,zoom:zoomDistance}),comboCamera:()=>({...comboCamera}),clearStick,combat,beginSword,beginHeavyCombo,beginBow,releaseBow,beginTraverse,beginDodge,dodgeMoves,findVault,traverseClip,runningJumpClip,airSlamClip,groundComboOriginal,chargeHoldClip,chargeReleaseClip,chargeSparks,chargeAura,swordFX,swordTip,swordOrigin,headBone,headForwardLocal,neckBone,jogRuntime,sprintRuntime,swordAsset,frontBowClip,frontDrawLength,arrowTipGlow,bowCorona,solarMotes,poseTransition:()=>poseTransition};
 window.mapReady=true;requestAnimationFrame(frame)
 })().catch(e=>{document.getElementById('status').textContent='Map / Veer import failed: '+e.message;console.error(e)})
