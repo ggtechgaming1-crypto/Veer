@@ -913,7 +913,8 @@ function findVault(origin,direction){
 function beginDodge(){
  if(mode!=='hero'||arena.result)return false;
  const input=readArenaInput();
- const threat=arena.mode==='duel'&&['windup','recover'].includes(arena.state)&&input.lineOpen&&input.distance<=arenaStats.heavyRange+1.3;
+ const stompThreat=arena.mode==='duel'&&arena.state==='stomp'&&arena.age<arenaStats.stompLand+arenaStats.stompWave&&input.stompDistance<=arenaStats.stompRadius+1.3;
+ const threat=stompThreat||arena.mode==='duel'&&['windup','recover'].includes(arena.state)&&input.lineOpen&&input.distance<=arenaStats.heavyRange+1.3;
  const attacking=['combo','swordCharge','swordCharged','draw','hold','release'].includes(combat.phase);
  const defensive=attacking||threat||!!comboLink;
  // Dodge takes priority over grounded attacks, including an unreleased tap.
@@ -1934,6 +1935,105 @@ const playerRecoilBones=skeleton.bones.filter(b=>/Spine1$|Spine2$|Head$/.test(b.
 const enemyRingNormal=new T.RingGeometry(.82,1,48,1,-arenaStats.hitAngle,arenaStats.hitAngle*2),enemyRingHeavy=new T.RingGeometry(.82,1,48,1,-arenaStats.heavyAngle,arenaStats.heavyAngle*2);const enemyRing=new T.Mesh(enemyRingNormal,new T.MeshBasicMaterial({color:0xe8a54b,transparent:true,opacity:0,side:T.DoubleSide,depthWrite:false}));enemyRing.rotation.x=-Math.PI/2;enemyRing.visible=false;enemyRing.renderOrder=2;scene.add(enemyRing);
 const enemyWarning=new T.Sprite(new T.SpriteMaterial({map:chargeTexture,color:0xffb13d,transparent:true,depthWrite:false,opacity:0,blending:T.AdditiveBlending,toneMapped:false}));enemyWarning.visible=false;enemyWarning.scale.setScalar(.74);scene.add(enemyWarning);
 const enemyShockWave=new T.Mesh(new T.RingGeometry(.90,1,48),new T.MeshBasicMaterial({color:0xe9b16c,transparent:true,opacity:0,side:T.DoubleSide,depthWrite:false}));enemyShockWave.rotation.x=-Math.PI/2;enemyShockWave.visible=false;scene.add(enemyShockWave);const enemyDust=new T.Sprite(new T.SpriteMaterial({map:dustTex,color:0xc5a680,transparent:true,depthWrite:false,opacity:0}));enemyDust.visible=false;scene.add(enemyDust);let enemyImpactAge=1;
+// Stomp wave is a distinct 360-degree ground effect, not the ordinary
+// weapon hit ring. Shared dust texture and one particle draw call.
+const stompWarningRing=new T.Mesh(new T.RingGeometry(.96,1,80),new T.MeshBasicMaterial({color:0xe4a34b,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide}));
+const stompWaveRing=new T.Mesh(new T.RingGeometry(.83,1,80),new T.MeshBasicMaterial({color:0xffefd6,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide}));
+const stompInnerRing=new T.Mesh(new T.RingGeometry(.87,1,64),new T.MeshBasicMaterial({color:0xeacda6,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide}));
+for(const mesh of [stompWarningRing,stompWaveRing,stompInnerRing]){mesh.rotation.x=-Math.PI/2;mesh.visible=false;scene.add(mesh)}
+const stompDustCount=64,stompDustPositions=new Float32Array(stompDustCount*3),stompDustGeometry=new T.BufferGeometry();
+stompDustGeometry.setAttribute('position',new T.BufferAttribute(stompDustPositions,3).setUsage(T.DynamicDrawUsage));
+const stompDust=new T.Points(stompDustGeometry,new T.PointsMaterial({map:dustTex,color:0xb79b76,size:2.4,transparent:true,opacity:0,depthWrite:false,sizeAttenuation:true}));
+stompDust.frustumCulled=false;stompDust.visible=false;scene.add(stompDust);
+// A small instanced set of stone/dirt fragments makes the impact feel heavy
+// without extra meshes or CPU skinning calls.
+const stompDebrisCount=22,stompDebris=new T.InstancedMesh(new T.DodecahedronGeometry(.15,0),new T.MeshStandardMaterial({color:0x9a7952,roughness:1,metalness:0}),stompDebrisCount);
+const stompDebrisPose=new T.Object3D();stompDebris.frustumCulled=false;stompDebris.visible=false;scene.add(stompDebris);
+
+let stompOrigin=null,stompRootOffset=0,stompLandingLift=0;
+function clearStompFloor(){if(stompRootOffset){enemy.position.y-=stompRootOffset;stompRootOffset=0}}
+function hideStompVisual(){stompWarningRing.visible=stompWaveRing.visible=stompInnerRing.visible=stompDust.visible=stompDebris.visible=false;stompOrigin=null;stompLandingLift=0}
+function updateStompVisual(){
+ if(arena.state!=='stomp'||!stompOrigin){hideStompVisual();return}
+ const age=arena.age,land=arenaStats.stompLand,radius=arenaStats.stompRadius;
+ const early=age<land,p=T.MathUtils.clamp((age-land)/arenaStats.stompWave,0,1);
+ stompWarningRing.visible=early;stompWaveRing.visible=!early&&p<1;stompInnerRing.visible=!early&&p<1;stompDust.visible=!early&&age<land+arenaStats.stompWave+.32;stompDebris.visible=!early&&age<land+.72;
+ for(const mesh of [stompWarningRing,stompWaveRing,stompInnerRing])mesh.position.set(stompOrigin.x,stompOrigin.y+.075+(mesh===stompInnerRing?.013:0),stompOrigin.z);
+ stompWarningRing.scale.setScalar(radius);stompWarningRing.material.opacity=early?.47+.12*Math.sin(age*10):0;
+ const reach=Math.max(.18,radius*p);stompWaveRing.scale.setScalar(reach);stompWaveRing.material.opacity=(1-p*.75)*.94;
+ stompInnerRing.scale.setScalar(Math.max(.13,reach*.77));stompInnerRing.material.opacity=(1-p)*.58;
+ for(const mesh of [stompWarningRing,stompWaveRing,stompInnerRing])if(mesh.visible){const a=mesh.geometry.attributes.position,scale=mesh.scale.x;for(let i=0;i<a.count;i++){const x=stompOrigin.x+a.getX(i)*scale,z=stompOrigin.z-a.getY(i)*scale,floor=fy(x,z);const y=Math.abs(floor-stompOrigin.y)<.65?Math.max(floor,stompOrigin.y)+.22:stompOrigin.y+.22;a.setZ(i,(y-mesh.position.y)/Math.max(.1,scale))}a.needsUpdate=true;mesh.geometry.computeBoundingSphere();}
+ if(stompDust.visible){
+  const t=Math.max(0,age-land),fade=T.MathUtils.clamp(t/(arenaStats.stompWave+.32),0,1);
+  for(let i=0;i<stompDustCount;i++){
+   const angle=i*2.399963,ring=.35+(i%7)*.08,rad=Math.max(.2,reach*ring)+.7*t*(i%3);
+   const x=stompOrigin.x+Math.cos(angle)*rad,z=stompOrigin.z+Math.sin(angle)*rad,k=i*3;
+   stompDustPositions[k]=x;stompDustPositions[k+1]=fy(x,z)+.15+Math.sin(Math.PI*Math.min(1,t/.85))*(.5+(i%5)*.31);stompDustPositions[k+2]=z;
+  }
+  stompDustGeometry.attributes.position.needsUpdate=true;stompDust.material.opacity=.96*(1-fade);stompDust.material.size=2.65+1.40*fade;
+  if(stompDebris.visible){const v=T.MathUtils.clamp(t/.72,0,1);for(let i=0;i<stompDebrisCount;i++){
+   const angle=i*2.399963,dist=.65+t*(3.5+(i%5)*1.1),x=stompOrigin.x+Math.cos(angle)*dist,z=stompOrigin.z+Math.sin(angle)*dist;
+   const floor=fy(x,z),up=4*v*(1-v)*(.40+(i%4)*.26);
+   stompDebrisPose.position.set(x,floor+.11+up,z);stompDebrisPose.rotation.set(i*.74+v*3,i*.42+v*4,v*2+i*.51);
+   stompDebrisPose.scale.setScalar((.55+(i%5)*.14)*(1-T.MathUtils.smoothstep(v,.73,1)));stompDebrisPose.updateMatrix();stompDebris.setMatrixAt(i,stompDebrisPose.matrix);
+  }stompDebris.instanceMatrix.needsUpdate=true;}
+
+ }
+}
+// Solve each original leg in world space. The planted ankle remains fixed
+// through the crouch, and folds toward the chest briefly during the jump.
+const stompLegs=['Left','Right'].map(side=>({
+ upper:enemyBones.find(b=>b.name.endsWith(side+'UpLeg')),
+ lower:enemyBones.find(b=>b.name.endsWith(side+'Leg')&&!b.name.endsWith(side+'UpLeg')),
+ foot:enemyBones.find(b=>b.name.endsWith(side+'Foot'))
+})).filter(l=>l.upper&&l.lower&&l.foot);
+function rotateEnemyJoint(joint,from,to){
+ if(from.lengthSq()<1e-8||to.lengthSq()<1e-8)return;
+ const world=joint.getWorldQuaternion(new T.Quaternion()),parent=joint.parent.getWorldQuaternion(new T.Quaternion());
+ const delta=new T.Quaternion().setFromUnitVectors(from.normalize(),to.normalize());
+ joint.quaternion.copy(parent.invert().multiply(delta).multiply(world)).normalize();enemy.updateMatrixWorld(true);
+}
+function solveStompLeg(leg,target,footQ,forward){
+ const A=leg.upper.getWorldPosition(new T.Vector3()),B=leg.lower.getWorldPosition(new T.Vector3()),C=leg.foot.getWorldPosition(new T.Vector3());
+ const l1=A.distanceTo(B),l2=B.distanceTo(C),dir=target.clone().sub(A),length=dir.length();
+ if(length<1e-5)return;
+ dir.normalize();const distance=T.MathUtils.clamp(length,Math.abs(l1-l2)+.005,l1+l2-.005),along=(l1*l1-l2*l2+distance*distance)/(2*distance),height=Math.sqrt(Math.max(0,l1*l1-along*along));
+ const bend=forward.clone().addScaledVector(dir,-forward.dot(dir)).normalize();
+ const knee=A.clone().addScaledVector(dir,along).addScaledVector(bend,height);
+ rotateEnemyJoint(leg.upper,B.clone().sub(A),knee.sub(A));
+ const nowK=leg.lower.getWorldPosition(new T.Vector3()),nowF=leg.foot.getWorldPosition(new T.Vector3());
+ rotateEnemyJoint(leg.lower,nowF.sub(nowK),target.clone().sub(nowK));
+ leg.foot.quaternion.copy(leg.foot.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(footQ)).normalize();enemy.updateMatrixWorld(true);
+}
+function poseEnemyStomp(){
+ const t=arena.age,prep=arenaStats.stompPrep,land=arenaStats.stompLand;
+ const u=T.MathUtils.clamp((t-prep)/(land-prep),0,1),air=t>=prep&&t<land;
+ const crouch=t<prep?T.MathUtils.smoothstep(t,0,.44)*(1-T.MathUtils.smoothstep(t,.48,prep)):(1-T.MathUtils.smoothstep(t,land+.08,land+.48))*T.MathUtils.smoothstep(t,land-.12,land+.045);
+ const tuck=air?Math.sin(Math.PI*u):0,forward=new T.Vector3(Math.sin(enemy.rotation.y),0,Math.cos(enemy.rotation.y));
+ stompLandingLift=air?2.25*4*u*(1-u):0;enemy.updateMatrixWorld(true);
+ const reference=stompLegs.map(leg=>({leg,foot:leg.foot.getWorldPosition(new T.Vector3()),q:leg.foot.getWorldQuaternion(new T.Quaternion())}));
+ stompRootOffset=stompLandingLift-.50*crouch;enemy.position.y+=stompRootOffset;enemy.updateMatrixWorld(true);
+ for(const r of reference){
+  r.foot.y+=stompLandingLift+.37*tuck;
+  r.foot.addScaledVector(forward,.18*tuck);
+  solveStompLeg(r.leg,r.foot,r.q,forward);
+ }
+ for(const b of enemyBones){
+  let x=0,y=0,z=0;
+  if(/Spine1$|Spine2$/.test(b.name))x=.20*crouch-.10*tuck;
+  else if(/RightArm$/.test(b.name)){x=-.29*crouch-.30*tuck;z=.18*tuck}
+  else if(/LeftArm$/.test(b.name)){x=-.25*crouch-.30*tuck;z=-.24*tuck}
+  if(x||y||z)b.quaternion.multiply(recoilQuat.setFromEuler(new T.Euler(x,y,z)));
+ }
+}
+function plantStompFeet(){
+ if(arena.state!=='stomp'||stompLandingLift>.005)return;
+ const gap=enemyFootGap();
+ if(!Number.isFinite(gap)||!Number.isFinite(enemyStaggerFootRest))return;
+ const offset=T.MathUtils.clamp(enemyStaggerFootRest-gap,-.28,.28);
+ stompRootOffset+=offset;enemy.position.y+=offset;enemy.updateMatrixWorld(true);
+}
+
 const enemyShadow=new T.Mesh(new T.PlaneGeometry(1.7,1.7),new T.MeshBasicMaterial({map:new T.CanvasTexture(shadowCanvas),transparent:true,depthWrite:false,opacity:.85}));enemyShadow.rotation.x=-Math.PI/2;enemyShadow.scale.setScalar(CHARACTER_SCALE*1.25);scene.add(enemyShadow);
 function restoreEnemyPose(){enemyBones.forEach((b,i)=>{b.position.copy(enemyRest[i].p);b.quaternion.copy(enemyRest[i].q);b.scale.copy(enemyRest[i].s)})}
 function sampleEnemy(name,time){const clip=enemyClips.get(name);if(!clip)return;time=T.MathUtils.clamp(time,0,clip.duration);for(const track of enemyTracks.get(name)){const vals=track.sample.evaluate(time);if(track.prop==='quaternion')track.bone.quaternion.fromArray(vals).normalize();else if(track.prop==='position'||track.prop==='scale')track.bone[track.prop].fromArray(vals)} }
@@ -2029,7 +2129,7 @@ function separateAnimatedBodies(){
  const left=Math.max(0,need-moved);
  if(left>.001)tryStep(-ux*left,-uz*left);
 }
-function clearArenaFX(){resetClash();clearHeavyEffects();for(const i of arrow3Impacts)clearArrow3Impact(i);arrow3Impacts.length=0;if(arrow3Carry){removeArrow3(arrow3Carry.f);arrow3Carry=null}if(arrow3Follow){removeArrow3(arrow3Follow);arrow3Follow=null}arrow3Camera.weight=0;arrow3Camera.ready=false;for(const d of arrow3Debris){scene.remove(d.mesh);d.mesh.geometry.dispose();d.mesh.material.dispose()}arrow3Debris.length=0;for(const w of swordFX.verticalWaves){scene.remove(w.mesh);w.mesh.material.dispose()}swordFX.verticalWaves.length=0;for(const f of combat.flights)scene.remove(f.mesh);combat.flights.length=0;for(const e of combat.hitFX){scene.remove(e.flash);e.flash.material.dispose()}combat.hitFX.length=0;for(const e of swordFX.redBursts){scene.remove(e.particles);e.particles.geometry.dispose();e.particles.material.dispose()}swordFX.redBursts.length=0;enemyRing.visible=enemyWarning.visible=enemyShockWave.visible=enemyDust.visible=false;enemyImpactAge=1;closeDuelFrame=0;swordFX.impact=null;swordFX.dust.visible=false;feedbackTime=0;arenaFeedback.textContent='';heroDamageFX.style.opacity='0'}
+function clearArenaFX(){stompRootOffset=0;stompLandingLift=0;hideStompVisual();resetClash();clearHeavyEffects();for(const i of arrow3Impacts)clearArrow3Impact(i);arrow3Impacts.length=0;if(arrow3Carry){removeArrow3(arrow3Carry.f);arrow3Carry=null}if(arrow3Follow){removeArrow3(arrow3Follow);arrow3Follow=null}arrow3Camera.weight=0;arrow3Camera.ready=false;for(const d of arrow3Debris){scene.remove(d.mesh);d.mesh.geometry.dispose();d.mesh.material.dispose()}arrow3Debris.length=0;for(const w of swordFX.verticalWaves){scene.remove(w.mesh);w.mesh.material.dispose()}swordFX.verticalWaves.length=0;for(const f of combat.flights)scene.remove(f.mesh);combat.flights.length=0;for(const e of combat.hitFX){scene.remove(e.flash);e.flash.material.dispose()}combat.hitFX.length=0;for(const e of swordFX.redBursts){scene.remove(e.particles);e.particles.geometry.dispose();e.particles.material.dispose()}swordFX.redBursts.length=0;enemyRing.visible=enemyWarning.visible=enemyShockWave.visible=enemyDust.visible=false;enemyImpactAge=1;closeDuelFrame=0;swordFX.impact=null;swordFX.dust.visible=false;feedbackTime=0;arenaFeedback.textContent='';heroDamageFX.style.opacity='0'}
 function resetArena(){gadaDrop=null;restoreGadaGrip();arena.reset();arenaEventIndex=0;enemy.position.copy(enemyHome);enemy.rotation.set(0,0,0);restoreEnemyPose();enemyVisualState='idle';enemyPoseAge=0;enemyPoseStart=null;enemyDeathAge=heroDeathAge=0;enemyWalkClock=0;enemyIdleTime=0;updateEnemyIdle(0);arenaResult.hidden=true;clearArenaFX();updateArenaHUD(0)}
 function arenaRestart(modeName=arena.mode,difficulty='normal'){arena.setMode(modeName);modeTo('hero');arena.difficulty=difficulty;arenaMode.textContent=arena.mode==='practice'?'PRACTICE':'DUEL';arenaMode.setAttribute('aria-pressed',arena.mode==='practice'?'true':'false');updateArenaHUD(0)}
 function arenaDamage(kind,power=1){const hit=arena.hitEnemy(kind,power);if(hit&&arena.mode==='duel'&&!arena.result){const d=new T.Vector3().subVectors(enemyAimPoint,walkPos).setY(0);if(d.lengthSq()>.001&&/^(charge|air|slam)$/.test(kind)){d.normalize();enemyStep(d.x*.12,d.z*.12)}}return hit}
@@ -2048,9 +2148,11 @@ function refreshComboAim(heading,old,next,dt){if(!heading)return;const goal=swor
 function readArenaInput(){const v=walkPos.clone().sub(enemy.position),dist=Math.hypot(v.x,v.z),targetYaw=dist<.35?enemy.rotation.y:Math.atan2(v.x,v.z),enemyFloor=fy(enemy.position.x,enemy.position.z),heroFloor=fy(walkPos.x,walkPos.z),dodge=combat.dodge;
  let lineOpen=Math.abs(enemyFloor-heroFloor)<.8;for(let i=1;i<5&&lineOpen;i++){const f=i/5,h=fy(T.MathUtils.lerp(enemy.position.x,walkPos.x,f),T.MathUtils.lerp(enemy.position.z,walkPos.z,f));if(h>Math.max(enemyFloor,heroFloor)+.65)lineOpen=false}
  const coreDistance=Math.hypot(walkPos.x-enemyAimPoint.x,walkPos.z-enemyAimPoint.z);
- return{distance:dist,aggroDistance:coreDistance,bodyContact:dist<4.2&&coreDistance<=ACTUAL_BODY_GAP+.16,targetYaw,facing:enemy.rotation.y,lineOpen,parrying:!!dodge?.parry&&dodge.age<dodge.guardEnd,invulnerable:combat.phase==='dodge'&&dodge&&!dodge.parry&&(dodge.defensive||dodge.age>=.035)&&dodge.age<Math.min(.76,dodge.duration*.75),airborne:walkPos.y-heroFloor>1.05};}
+ return{distance:dist,stompDistance:Math.hypot(walkPos.x-(stompOrigin?.x??enemyAimPoint.x),walkPos.z-(stompOrigin?.z??enemyAimPoint.z)),aggroDistance:coreDistance,bodyContact:dist<4.2&&coreDistance<=ACTUAL_BODY_GAP+.16,targetYaw,facing:enemy.rotation.y,lineOpen,parrying:!!dodge?.parry&&dodge.age<dodge.guardEnd,invulnerable:combat.phase==='dodge'&&dodge&&!dodge.parry&&(dodge.defensive||dodge.age>=.035)&&dodge.age<Math.min(.76,dodge.duration*.75),airborne:walkPos.y-heroFloor>1.05};}
 function handleArenaEvents(){for(;arenaEventIndex<arena.events.length;arenaEventIndex++){
  const e=arena.events[arenaEventIndex];if(e.type==='enemy-hit'){arenaFeedback.textContent='−'+e.damage;feedbackTime=.55}
+ if(e.type==='stomp-warning'){arenaFeedback.textContent='GROUND STOMP · DODGE!';feedbackTime=arenaStats.stompLand;playEnemyCue(true)}
+ if(e.type==='stomp-land'){playEnemyImpact(1.35);swordFX.shakeAge=0;swordFX.shakePower=1.30}
  if(e.type==='warning'){arenaFeedback.textContent=e.heavy?'HEAVY ATTACK':'DODGE!';feedbackTime=.8;playEnemyCue(e.heavy)}
  if(e.type==='parry'&&combat.dodge){
   const guard=combat.dodge;
@@ -2095,10 +2197,12 @@ function updateArenaHUD(elapsed){
  const aiming=combat.held&&(combat.phase==='draw'||combat.phase==='hold')&&!arena.result;
  level.hidden=!aiming;
  textIfChanged(level,aiming?(combat.holdAge>=BOW3_HOLD-1e-6?'BOW LV 3 • READY':combat.holdAge>=1.55?'BOW LV 2':'BOW LV 1'):'');
- feedbackTime=Math.max(0,feedbackTime-elapsed);if(!feedbackTime)textIfChanged(arenaFeedback,'');heroDamageFX.style.opacity=(arena.heroHurt*.8).toFixed(2);if(lastDisplayedHeroHP>arena.heroHP)pulseHealth($('heroHealth'));lastDisplayedHeroHP=arena.heroHP;arenaHeroBar.style.transform='scaleX('+arena.heroHP/arenaStats.hero+')';updateEnemyHealthLayers();textIfChanged($('heroHPText'),Math.ceil(arena.heroHP/arenaStats.hero*100)+'%');textIfChanged(arenaStatus,arena.mode==='practice'?'TRAINING • NO DAMAGE':arena.result?'':arena.state==='windup'?'INCOMING ATTACK':arena.state==='recover'||arena.state==='hurt'?'COUNTER NOW':arena.state==='evade'?'DANAV EVADING':arena.engaged?'DUEL':'APPROACH THE DANAV');const cls=arena.state==='windup'?'warn':arena.state==='recover'||arena.state==='hurt'?'counter':'';if(arenaStatus.className!==cls)arenaStatus.className=cls}
+ feedbackTime=Math.max(0,feedbackTime-elapsed);if(!feedbackTime)textIfChanged(arenaFeedback,'');heroDamageFX.style.opacity=(arena.heroHurt*.8).toFixed(2);if(lastDisplayedHeroHP>arena.heroHP)pulseHealth($('heroHealth'));lastDisplayedHeroHP=arena.heroHP;arenaHeroBar.style.transform='scaleX('+arena.heroHP/arenaStats.hero+')';updateEnemyHealthLayers();textIfChanged($('heroHPText'),Math.ceil(arena.heroHP/arenaStats.hero*100)+'%');textIfChanged(arenaStatus,arena.mode==='practice'?'TRAINING • NO DAMAGE':arena.result?'':arena.state==='stomp'?'GROUND STOMP · DODGE!':arena.state==='windup'?'INCOMING ATTACK':arena.state==='recover'||arena.state==='hurt'?'COUNTER NOW':arena.state==='evade'?'DANAV EVADING':arena.engaged?'DUEL':'APPROACH THE DANAV');const cls=arena.state==='windup'?'warn':arena.state==='recover'||arena.state==='hurt'?'counter':'';if(arenaStatus.className!==cls)arenaStatus.className=cls}
 function updateArena(dt,elapsed){
- if(mode!=='hero')return;clearEnemyStaggerFloor();if(arrow3Carry&&advanceArrow3Carry(elapsed)){handleArenaEvents();updateArenaHUD(elapsed);updateArrow3Debris(elapsed);return}updateArrow3Debris(elapsed);const sim=dt*combat.slow,input=readArenaInput();arena.tick(sim,input);
+ if(mode!=='hero')return;clearEnemyStaggerFloor();clearStompFloor();if(arrow3Carry&&advanceArrow3Carry(elapsed)){handleArenaEvents();updateArenaHUD(elapsed);updateArrow3Debris(elapsed);return}updateArrow3Debris(elapsed);const sim=dt*combat.slow,input=readArenaInput();arena.tick(sim,input);
  const state=arena.mode==='practice'?'idle':arena.state;
+ if(state==='stomp'&&!stompOrigin){stompOrigin=enemyAimPoint.clone();stompOrigin.y=fy(stompOrigin.x,stompOrigin.z)}
+ if(state!=='stomp')hideStompVisual();
  let walking=false;
  if(state==='approach'&&input.distance>arenaStats.near&&input.lineOpen){const step=Math.min(arenaStats.approachSpeed*sim,Math.max(0,input.distance-arenaStats.near+.001));walking=enemyStep(Math.sin(input.targetYaw)*step,Math.cos(input.targetYaw)*step);if(walking)enemyWalkClock+=sim;}
  // A blocked swing rebounds instead of following through Veer.
@@ -2113,6 +2217,7 @@ function updateArena(dt,elapsed){
  if(state==='evade'){const yaw=input.targetYaw+arena.evadeDir*Math.PI*.5;const speed=arenaStats.evadeSpeed*Math.sin(Math.PI*T.MathUtils.clamp(arena.age/.65,0,1));enemyStep(Math.sin(yaw)*speed*sim,Math.cos(yaw)*speed*sim)}
  restoreEnemyPose();
  if(walking){sampleEnemy('Walking',enemyWalkClock%enemyClips.get('Walking').duration)}
+ else if(state==='stomp')poseEnemyStomp();
  else if(state==='windup'){const u=T.MathUtils.clamp(arena.age/arena.windupDuration(),0,1);sampleEnemy('Attack',input.parrying?Math.min(stopTime,1.10*u):1.10*u);if(arena.heavy)heavyGadaPose(u*.52)}
  else if(rebound){
   if(pose==='idle')updateEnemyIdle(sim);
@@ -2125,7 +2230,8 @@ function updateArena(dt,elapsed){
  if(arena.enemyHurt>0&&state!=='defeated'){const w=Math.sin(Math.PI*T.MathUtils.clamp(arena.enemyHurt/.48,0,1));for(const b of enemyBones){if(/Spine1$|Spine2$/.test(b.name))b.quaternion.multiply(recoilQuat.setFromEuler(new T.Euler(-.16*w,.15*w,.09*w)));if(/Head$/.test(b.name))b.quaternion.multiply(recoilQuat.setFromEuler(new T.Euler(-.14*w,0,-.07*w)))}}
  if(enemyPoseStart){const w=T.MathUtils.smoothstep(enemyPoseAge,0,.16);enemyBones.forEach((b,i)=>{b.position.lerp(enemyPoseStart[i].p,1-w);b.quaternion.slerp(enemyPoseStart[i].q,1-w);b.scale.lerp(enemyPoseStart[i].s,1-w)});if(w>=1)enemyPoseStart=null;}
  advanceEnemyParryStagger(sim);poseEnemyParryStagger();
- advanceGadaDrop(elapsed);enemy.updateMatrixWorld(true);plantEnemyStaggerFeet();if(enemyChest)enemyChest.getWorldPosition(enemyAimPoint);if(enemyHead)enemyHead.getWorldPosition(enemyLookPoint);separateAnimatedBodies();
+ advanceGadaDrop(elapsed);enemy.updateMatrixWorld(true);plantEnemyStaggerFeet();plantStompFeet();if(enemyChest)enemyChest.getWorldPosition(enemyAimPoint);if(enemyHead)enemyHead.getWorldPosition(enemyLookPoint);if(state!=='stomp'||arena.age<arenaStats.stompPrep||arena.age>=arenaStats.stompLand)separateAnimatedBodies();
+ updateStompVisual();
  enemyShadow.position.set(enemyAimPoint.x,fy(enemyAimPoint.x,enemyAimPoint.z)+.035,enemyAimPoint.z);enemyShadow.visible=true;if(state==='defeated'){enemyShadow.scale.set(3.2,1.25,1);enemyShadow.rotation.set(-Math.PI/2,0,-enemy.rotation.y);enemyShadow.material.opacity=.72}else{enemyShadow.scale.setScalar(CHARACTER_SCALE*1.25);enemyShadow.rotation.set(-Math.PI/2,0,0);enemyShadow.material.opacity=.85}
  const warning=state==='windup';enemyWarning.visible=warning;enemyRing.visible=warning;
  if(warning){const u=T.MathUtils.clamp(arena.age/arena.windupDuration(),0,1),range=arena.heavy?arenaStats.heavyRange:arenaStats.hitRange;enemyRing.position.set(enemy.position.x,fy(enemy.position.x,enemy.position.z)+.045,enemy.position.z);enemyRing.rotation.set(-Math.PI/2,0,arena.lockYaw-Math.PI/2);enemyRing.scale.setScalar(range);enemyRing.geometry=arena.heavy?enemyRingHeavy:enemyRingNormal;enemyRing.material.color.setHex(arena.heavy?0xf55b40:0xe8a54b);enemyRing.material.opacity=.20+.55*u;enemyWarning.position.copy(enemyLookPoint).add(new T.Vector3(0,.45,0));enemyWarning.material.opacity=.35+.65*u;enemyWarning.scale.setScalar(.58+.26*u)}
@@ -2148,7 +2254,7 @@ function update(dt,elapsed=dt){
 function simulate(dt,elapsed){pollGamepad(dt);updateArena(dt,elapsed);advanceSwordPress(elapsed);combatTick(dt,elapsed);moveMode(dt*combat.slow,elapsed);const rate=combat.phase==='draw'||combat.phase==='hold'?.5:1;mixer.update(combat.phase==='combo'?combat.comboDt:combat.phase==='airSlam'?combat.airDt:combat.phase==='swordCharged'?combat.chargeDt:combat.phase==='dodge'?combat.dodge?.dt??0:dt*rate);blendSnapshot(elapsed);settleVaultPose(elapsed);groundChargePose();groundFinisherPose();poseBowFeet();tensionBowDraw();updateProps();guideSwordPose();if(combat.dodge?.parry)poseParry(combat.dodge);updateChargeVisual();aimHead(elapsed);updateHeroReaction(elapsed);updateSwordFX(elapsed);updateDodgeFocus(elapsed);afterPose();handleArenaEvents()}
 const renderBudget=new RenderBudget(Math.min(devicePixelRatio,1.5));let last=performance.now();function frame(t){const elapsed=Math.min(Math.max((t-last)/1000,0),.25);last=t;if(!document.hidden){const previous=renderBudget.scale,next=renderBudget.sample(elapsed);if(Math.abs(next-previous)>.001)r.setPixelRatio(next);update(elapsed);r.render(scene,cam)}requestAnimationFrame(frame)}
 document.addEventListener('visibilitychange',()=>{last=performance.now();renderBudget.resetTiming()});
-modeTo('hero');document.querySelector('[data-speed=walk]').style.background='#997348';window.mapQA={model,scene,cam,r,fy,tryStep,enemyStep,terrainClear,bodyMoveClear,bodySpace:DUEL_SPACE,bodyRadius:HERO_BODY_RADIUS,actualBodyGap:ACTUAL_BODY_GAP,enemyParryStagger:()=>enemyParryStagger?{age:enemyParryStagger.age,travel:enemyParryStagger.travel,stepAmount:enemyParryStagger.stepAmount}:null,walkPos,modeTo,update,keys:()=>keys,triangles:villageTriangles,ground,villageFit,spawn,enemy,enemyTriangles,enemyAimPoint,enemyLookPoint,enemyStance,enemyIdleBones,arena,arenaRestart,arenaDamage,readArenaInput,renderBudget,padInput,gadaPivot,gadaAsset,gadaTriangles,enemyRightHand,arrow3:()=>({carry:arrow3Carry?{stage:arrow3Carry.stage,distance:arrow3Carry.distance,pinAge:arrow3Carry.pinAge,wall:arrow3Carry.wall?.toArray(),progress:arrow3Carry.age/arrow3Carry.duration,contactAge:arrow3Carry.contactAge,downAge:arrow3Carry.downAge,recoverAge:arrow3Carry.recoverAge}:null,stats:{...arrow3Stats},follow:!!arrow3Follow,cameraWeight:arrow3Camera.weight,impact:arrow3Impacts.map(x=>({age:x.age,point:x.point.toArray(),flash:x.sprites.map(y=>({kind:y.kind,opacity:y.o.material.opacity,scale:y.o.scale.x})),dust:x.dust.length})),shake:swordFX.shakeAge,shakePower:swordFX.shakePower}),findArrow3Wall,bowGait};
+modeTo('hero');document.querySelector('[data-speed=walk]').style.background='#997348';window.mapQA={model,scene,cam,r,fy,tryStep,enemyStep,terrainClear,bodyMoveClear,bodySpace:DUEL_SPACE,bodyRadius:HERO_BODY_RADIUS,actualBodyGap:ACTUAL_BODY_GAP,stompQA:()=>({origin:stompOrigin?.toArray(),wave:stompWaveRing.visible,radius:stompWaveRing.scale.x,dust:stompDust.visible,lift:stompLandingLift,warning:stompWarningRing.visible,pivotOffset:stompRootOffset}),enemyParryStagger:()=>enemyParryStagger?{age:enemyParryStagger.age,travel:enemyParryStagger.travel,stepAmount:enemyParryStagger.stepAmount}:null,walkPos,modeTo,update,keys:()=>keys,triangles:villageTriangles,ground,villageFit,spawn,enemy,enemyTriangles,enemyAimPoint,enemyLookPoint,enemyStance,enemyIdleBones,arena,arenaRestart,arenaDamage,readArenaInput,renderBudget,padInput,gadaPivot,gadaAsset,gadaTriangles,enemyRightHand,arrow3:()=>({carry:arrow3Carry?{stage:arrow3Carry.stage,distance:arrow3Carry.distance,pinAge:arrow3Carry.pinAge,wall:arrow3Carry.wall?.toArray(),progress:arrow3Carry.age/arrow3Carry.duration,contactAge:arrow3Carry.contactAge,downAge:arrow3Carry.downAge,recoverAge:arrow3Carry.recoverAge}:null,stats:{...arrow3Stats},follow:!!arrow3Follow,cameraWeight:arrow3Camera.weight,impact:arrow3Impacts.map(x=>({age:x.age,point:x.point.toArray(),flash:x.sprites.map(y=>({kind:y.kind,opacity:y.o.material.opacity,scale:y.o.scale.x})),dust:x.dust.length})),shake:swordFX.shakeAge,shakePower:swordFX.shakePower}),findArrow3Wall,bowGait};
 window.veerQA={expression,clash,airPound,AIR_SLAM_LAND,heavyCharge,heavyWaves,heavyDebris,heavyContacts,HEAVY_IMPACT,importedCombo,importedImpactLog,importedTrailMesh,importedDustBursts,avatar,mixer,clips,actions,skeleton,play:previewMotion,speed:n=>speedName=n,mode:()=>mode,current:()=>current,shot:()=>shot,face:()=>face,swordPivot,bowPivot,legacy,rightHand,leftHand,prop:n=>{selectedProp=n},stick,swordBack,bowBack,torso,cameraAngles:()=>({yaw:wyaw,pitch:wpitch,zoom:zoomDistance}),comboCamera:()=>({...comboCamera}),clearStick,combat,beginSword,beginHeavyCombo,beginBow,releaseBow,beginTraverse,beginDodge,dodgeMoves,findVault,traverseClip,runningJumpClip,airSlamClip,groundComboOriginal,chargeHoldClip,chargeReleaseClip,chargeSparks,chargeAura,swordFX,swordTip,swordOrigin,headBone,headForwardLocal,neckBone,jogRuntime,sprintRuntime,swordAsset,frontBowClip,frontDrawLength,arrowTipGlow,bowCorona,solarMotes,poseTransition:()=>poseTransition};
 window.mapReady=true;requestAnimationFrame(frame)
 })().catch(e=>{document.getElementById('status').textContent='Map / Veer import failed: '+e.message;console.error(e)})
