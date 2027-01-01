@@ -1,7 +1,7 @@
 (async()=>{
 const T=THREE, CHARACTER_SCALE=2, C=window.__mapEmbedded||null, $=id=>document.getElementById(id);
 const r=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});r.setPixelRatio(Math.min(devicePixelRatio,1.5));r.setSize(innerWidth,innerHeight);r.outputColorSpace=T.SRGBColorSpace;r.toneMapping=T.ACESFilmicToneMapping;r.toneMappingExposure=1.08;document.body.prepend(r.domElement);
-const scene=new T.Scene();scene.background=new T.Color(0xbac9d0);scene.fog=new T.FogExp2(0xbac9d0,0.0009);
+const scene=new T.Scene();scene.background=new T.Color(0x709aba);scene.fog=new T.FogExp2(0xd7c8ae,0.0035);
 const cam=new T.PerspectiveCamera(62,innerWidth/innerHeight,.12,1100);const hemi=new T.HemisphereLight(0xe8ecf0,0x997d62,1.45);scene.add(hemi);const sun=new T.DirectionalLight(0xffefd4,1.65);sun.position.set(-80,110,45);scene.add(sun);
 // Small static environment reflection texture, not real-time shadow maps or postprocessing.
 const envCanvas=document.createElement('canvas');envCanvas.width=256;envCanvas.height=128;const envCtx=envCanvas.getContext('2d');const grad=envCtx.createLinearGradient(0,0,0,128);grad.addColorStop(0,'#b9cadb');grad.addColorStop(.42,'#d8d6c7');grad.addColorStop(.51,'#c4ae83');grad.addColorStop(1,'#6d5541');envCtx.fillStyle=grad;envCtx.fillRect(0,0,256,128);const glow=envCtx.createRadialGradient(65,35,0,65,35,29);glow.addColorStop(0,'rgba(255,251,228,1)');glow.addColorStop(.3,'rgba(255,245,224,.7)');glow.addColorStop(1,'rgba(255,245,224,0)');envCtx.fillStyle=glow;envCtx.fillRect(0,0,256,128);
@@ -14,17 +14,7 @@ const villageBuffer=await(await fetch('assets/village.glb')).arrayBuffer();
 const villageGltf=await new Promise((resolve,reject)=>new GLTFLoader().parse(villageBuffer,'',resolve,reject));
 const model=villageGltf.scene;model.name='Original Village Arena Mobile Remesh';model.scale.setScalar(villageFit.scale);model.position.fromArray(villageFit.offset);scene.add(model);model.updateMatrixWorld(true);
 let villageTriangles=0;model.traverse(o=>{if(o.isMesh){villageTriangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3;}});
-// Wide surrounding field: dry soil blended with soft, sparse green grass, no extra old land model.
-// Single small, repeatable texture keeps the extra field inexpensive on phones.
-const groundTex=document.createElement('canvas');groundTex.width=groundTex.height=512;const cx=groundTex.getContext('2d'),im=cx.createImageData(512,512);
-let seed=90731;const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
-const noiseGrid=(n)=>Array.from({length:n*n},rand);
-const grids=[{n:4,g:noiseGrid(4)},{n:12,g:noiseGrid(12)},{n:32,g:noiseGrid(32)},{n:96,g:noiseGrid(96)}];
-function noiseAt({n,g},x,y){const X=x/512*n,Y=y/512*n,ix=Math.floor(X),iy=Math.floor(Y),fx=X-ix,fy=Y-iy,u=fx*fx*(3-2*fx),v=fy*fy*(3-2*fy);const at=(i,j)=>g[((j%n+n)%n)*n+((i%n+n)%n)];return T.MathUtils.lerp(T.MathUtils.lerp(at(ix,iy),at(ix+1,iy),u),T.MathUtils.lerp(at(ix,iy+1),at(ix+1,iy+1),u),v)}
-for(let y=0;y<512;y++)for(let x=0;x<512;x++){let i=(y*512+x)*4;let broad=.58*noiseAt(grids[0],x,y)+.29*noiseAt(grids[1],x,y)+.13*noiseAt(grids[2],x,y),grain=noiseAt(grids[3],x,y),grass=.5+.15*(T.MathUtils.smoothstep(broad,.27,.69)-.5),fine=(rand()-.5)*13+(grain-.5)*12;const dirt=[232,223,207],green=[218,229,205];im.data[i]=T.MathUtils.lerp(dirt[0],green[0],grass)+fine;im.data[i+1]=T.MathUtils.lerp(dirt[1],green[1],grass)+fine;im.data[i+2]=T.MathUtils.lerp(dirt[2],green[2],grass)+fine;im.data[i+3]=255}
-cx.putImageData(im,0,0);for(let i=0;i<27000;i++){let x=rand()*512,y=rand()*512,a=.10+.15*rand();cx.strokeStyle=rand()>.28?'rgba(63,91,37,'+a+')':'rgba(203,185,115,'+a+')';cx.beginPath();cx.moveTo(x,y);cx.lineTo(x+(rand()-.5)*2,y-1-rand()*3);cx.stroke()}
-const earth=new T.CanvasTexture(groundTex);earth.colorSpace=T.SRGBColorSpace;earth.wrapS=earth.wrapT=T.RepeatWrapping;earth.repeat.set(100,100);earth.anisotropy=Math.min(4,r.capabilities.getMaxAnisotropy());
-const field=new T.PlaneGeometry(900,900,64,64);field.rotateX(-Math.PI/2);const fp=field.attributes.position,fc=new Float32Array(fp.count*3),soilColor=new T.Color(0xa38b65),grassColor=new T.Color(0x8da268),color=new T.Color();for(let i=0;i<fp.count;i++){const x=fp.getX(i),z=fp.getZ(i),d=Math.hypot(x,z),fall=T.MathUtils.smoothstep(d,280,430);const hills=Math.max(0,(10+8*Math.sin(x*.021+z*.013)+6*Math.cos(z*.025-x*.017))*.55);fp.setY(i,-.035+fall*hills);const patch=.5+.23*Math.sin(x*.028+z*.021)+.14*Math.cos(z*.061-x*.032)+.10*Math.sin(x*.091+z*.045);color.copy(soilColor).lerp(grassColor,T.MathUtils.smoothstep(patch,.16,.84));fc.set([color.r,color.g,color.b],i*3)}field.setAttribute('color',new T.BufferAttribute(fc,3));field.computeVertexNormals();const ground=new T.Mesh(field,new T.MeshStandardMaterial({map:earth,roughness:1,vertexColors:true}));ground.name='Soil and grass expansion land';scene.add(ground);
+const ground=await createLandscape(T,scene,model,loader);
 const h=new Float32Array(await(await fetch('assets/village-heights.bin')).arrayBuffer()),N=villageFit.gridN,R=villageFit.gridR;
 function fy(x,z){const ix=Math.round((x+R)/(2*R)*(N-1)),iz=Math.round((z+R)/(2*R)*(N-1));if(ix<0||ix>=N||iz<0||iz>=N)return 0;return h[iz*N+ix]}
 const spawn=new T.Vector3(...villageFit.spawn);
