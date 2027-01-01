@@ -19,6 +19,7 @@ const h=new Float32Array(await(await fetch('assets/village-heights.bin')).arrayB
 function fy(x,z){const ix=Math.round((x+R)/(2*R)*(N-1)),iz=Math.round((z+R)/(2*R)*(N-1));if(ix<0||ix>=N||iz<0||iz>=N)return 0;return h[iz*N+ix]}
 const spawn=new T.Vector3(...villageFit.spawn);
 // User-supplied demon is a stationary practice enemy with a living idle pose.
+window.veerLoadingStage?.('Preparing Danav');
 const enemyBuffer=await(await fetch('assets/enemy.glb')).arrayBuffer();
 const enemyAsset=await new Promise((resolve,reject)=>new GLTFLoader().parse(enemyBuffer,'',resolve,reject));
 const enemy=new T.Group();enemy.name='Ashen Warlord – stationary idle';enemy.add(enemyAsset.scene);scene.add(enemy);
@@ -67,6 +68,7 @@ function updateEnemyIdle(dt){
 
 
 // The exact user-supplied skeleton and clips loaded by glTF, not reconstructed.
+window.veerLoadingStage?.('Preparing Veer');
 const veerBuffer=C?b64(C.veer).buffer:await(await fetch('assets/veer.glb')).arrayBuffer();
 const gltf=await new Promise((resolve,reject)=>new GLTFLoader().parse(veerBuffer,'',resolve,reject));
 const avatar=new T.Group();avatar.name='Veer';avatar.scale.setScalar(CHARACTER_SCALE);avatar.add(gltf.scene);scene.add(avatar);
@@ -272,6 +274,7 @@ if(rootRuntime)for(let i=0;i<rootRuntime.values.length;i+=3){rootRuntime.values[
 // The original combo remains available to aerial and charge source sampling.
 // V35: user-approved imported motion, not the rejected procedural spin or slam.
 const GROUND_STAGE3=1.41,GROUND_SLOW_START=1.50,GROUND_SLOW_END=1.56,GROUND_IMPACT=1.5666667,GROUND_END=3.0;
+window.veerLoadingStage?.('Preparing combat');
 const importedCombo=await(await fetch('assets/imported-combo-v35.json')).json();
 const importedGrip=new T.Quaternion().fromArray(importedCombo.grip),defaultSwordGrip=swordPivot.quaternion.clone(),defaultSwordGripPos=swordPivot.position.clone(),importedGripPos=new T.Vector3(.020,.088,-.016);
 const importedMarks=importedCombo.hits.map(h=>({time:h.time,delta:new T.Quaternion().fromArray(h.delta)}));
@@ -2256,5 +2259,6 @@ const renderBudget=new RenderBudget(Math.min(devicePixelRatio,1.5));let last=per
 document.addEventListener('visibilitychange',()=>{last=performance.now();renderBudget.resetTiming()});
 modeTo('hero');document.querySelector('[data-speed=walk]').style.background='#997348';window.mapQA={model,scene,cam,r,fy,tryStep,enemyStep,terrainClear,bodyMoveClear,bodySpace:DUEL_SPACE,bodyRadius:HERO_BODY_RADIUS,actualBodyGap:ACTUAL_BODY_GAP,stompQA:()=>({origin:stompOrigin?.toArray(),wave:stompWaveRing.visible,radius:stompWaveRing.scale.x,dust:stompDust.visible,lift:stompLandingLift,warning:stompWarningRing.visible,pivotOffset:stompRootOffset}),enemyParryStagger:()=>enemyParryStagger?{age:enemyParryStagger.age,travel:enemyParryStagger.travel,stepAmount:enemyParryStagger.stepAmount}:null,walkPos,modeTo,update,keys:()=>keys,triangles:villageTriangles,ground,villageFit,spawn,enemy,enemyTriangles,enemyAimPoint,enemyLookPoint,enemyStance,enemyIdleBones,arena,arenaRestart,arenaDamage,readArenaInput,renderBudget,padInput,gadaPivot,gadaAsset,gadaTriangles,enemyRightHand,arrow3:()=>({carry:arrow3Carry?{stage:arrow3Carry.stage,distance:arrow3Carry.distance,pinAge:arrow3Carry.pinAge,wall:arrow3Carry.wall?.toArray(),progress:arrow3Carry.age/arrow3Carry.duration,contactAge:arrow3Carry.contactAge,downAge:arrow3Carry.downAge,recoverAge:arrow3Carry.recoverAge}:null,stats:{...arrow3Stats},follow:!!arrow3Follow,cameraWeight:arrow3Camera.weight,impact:arrow3Impacts.map(x=>({age:x.age,point:x.point.toArray(),flash:x.sprites.map(y=>({kind:y.kind,opacity:y.o.material.opacity,scale:y.o.scale.x})),dust:x.dust.length})),shake:swordFX.shakeAge,shakePower:swordFX.shakePower}),findArrow3Wall,bowGait};
 window.veerQA={expression,clash,airPound,AIR_SLAM_LAND,heavyCharge,heavyWaves,heavyDebris,heavyContacts,HEAVY_IMPACT,importedCombo,importedImpactLog,importedTrailMesh,importedDustBursts,avatar,mixer,clips,actions,skeleton,play:previewMotion,speed:n=>speedName=n,mode:()=>mode,current:()=>current,shot:()=>shot,face:()=>face,swordPivot,bowPivot,legacy,rightHand,leftHand,prop:n=>{selectedProp=n},stick,swordBack,bowBack,torso,cameraAngles:()=>({yaw:wyaw,pitch:wpitch,zoom:zoomDistance}),comboCamera:()=>({...comboCamera}),clearStick,combat,beginSword,beginHeavyCombo,beginBow,releaseBow,beginTraverse,beginDodge,dodgeMoves,findVault,traverseClip,runningJumpClip,airSlamClip,groundComboOriginal,chargeHoldClip,chargeReleaseClip,chargeSparks,chargeAura,swordFX,swordTip,swordOrigin,headBone,headForwardLocal,neckBone,jogRuntime,sprintRuntime,swordAsset,frontBowClip,frontDrawLength,arrowTipGlow,bowCorona,solarMotes,poseTransition:()=>poseTransition};
-window.mapReady=true;requestAnimationFrame(frame)
-})().catch(e=>{document.getElementById('status').textContent='Map / Veer import failed: '+e.message;console.error(e)})
+// The first real frame is ready before the artwork can fade. No fixed loading delay.
+r.render(scene,cam);window.mapReady=true;window.veerLoadingReady?.();requestAnimationFrame(frame)
+})().catch(e=>{document.getElementById('status').textContent='Map / Veer import failed: '+e.message;window.veerLoadingFailed?.();console.error(e)})

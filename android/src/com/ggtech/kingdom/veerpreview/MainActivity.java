@@ -11,7 +11,7 @@ public final class MainActivity extends Activity {
   private WebView web;
   @Override public void onCreate(Bundle state){
     super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);immersive();
-    web=new WebView(this);web.setBackgroundColor(0xffa88e66);
+    web=new WebView(this);web.setBackgroundColor(0xff17130f);
     web.setLongClickable(false);web.setOnLongClickListener(new View.OnLongClickListener(){@Override public boolean onLongClick(View v){return true;}});
     setContentView(web);
     WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setSupportZoom(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -20,7 +20,7 @@ public final class MainActivity extends Activity {
         Uri u=req.getUrl();if(!"https".equals(u.getScheme())||!"appassets.androidplatform.net".equals(u.getHost()))return blocked();
         String p=u.getPath();if(p==null||!p.startsWith("/game/")||p.contains("..")||p.contains("\\"))return blocked();
         try{String file=p.substring(6);InputStream in=getAssets().open("www/"+file);String low=file.toLowerCase(Locale.ROOT);
-          String mime=low.endsWith(".html")?"text/html":low.endsWith(".js")?"application/javascript":low.endsWith(".png")?"image/png":low.endsWith(".glb")?"model/gltf-binary":low.endsWith(".b64")?"text/plain":low.endsWith(".json")?"application/json":"application/octet-stream";
+          String mime=low.endsWith(".html")?"text/html":low.endsWith(".js")?"application/javascript":low.endsWith(".png")?"image/png":low.endsWith(".webp")?"image/webp":low.endsWith(".glb")?"model/gltf-binary":low.endsWith(".b64")?"text/plain":low.endsWith(".json")?"application/json":"application/octet-stream";
           return new WebResourceResponse(mime,mime.startsWith("text/")||mime.equals("application/javascript")?"UTF-8":null,in);
         }catch(Exception ex){return blocked();}
       }
