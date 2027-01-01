@@ -680,7 +680,7 @@ function blendSnapshot(elapsed){if(!poseTransition)return;const p=poseTransition
  if(a>=1)poseTransition=null
 }
 
-const turnDuration=.22, angleDelta=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+const turnDuration=.22, bowCameraTurnDuration=1.05, angleDelta=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
 const forwardYaw=v=>Math.atan2(v.x,v.z),forwardPitch=v=>Math.asin(T.MathUtils.clamp(v.y,-1,1));
 const unitForward=(yaw,pitch)=>new T.Vector3(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
 // Evaluate the existing hold pose's orientation without changing a single live bone or source track.
@@ -751,7 +751,7 @@ function releaseSwordCharge(){
 function beginSword(){beginCombo('normal')}
 function beginHeavyCombo(){selectedProp='sword';if(mode!=='hero')modeTo('hero');beginCombo('heavy')}
 function beginCombo(kind){
- if(arena.result)return;
+ if(arena.result)return;if(combat.phase==='idle')combat.autoTurn=null;
  const fromDodge=combat.phase==='dodge'&&!!combat.dodge;
  if(fromDodge){combat.rollBow=null;combat.bowTransfer=null;combat.bowPreEquipped=false;const d=combat.dodge;combat.lastDodge={name:d.name,dir:d.dir,travel:d.travel,blocked:d.blocked,rate:d.rate,distanceScale:d.distanceScale,defensive:d.defensive,cancelled:true};combat.dodge=null;combat.guardCarry=0;combat.vaultCooldown=.25;shot=false;changePhase('idle')}
  const readySword=combat.guardCarry>0;
@@ -1113,7 +1113,7 @@ function beginDodge(holdId=null){
   shot=false;
  }
  if(combat.phase!=='idle'||shot)return false;
- comboLink=null;
+ combat.autoTurn=null;comboLink=null;
  const {x,z}=movementInput();
  const neutral=Math.hypot(x,z)<=dead;
  const dir=neutral?'neutral':Math.abs(z)>=Math.abs(x)?(z>0?'front':'back'):(x>0?'right':'left');
@@ -1311,8 +1311,8 @@ function advanceTraverse(dt){
  if(u>=1){walkPos.copy(a.end);combat.traversal=null;combat.vaultCooldown=.55;changePhase('idle');startSinglePose('Idle',false,.20)}
 }
 function releaseBow(){if(combat.phase==='dodge'&&combat.rollBow?.held){const p=combat.rollBow;p.held=false;p.releaseRequested=true;p.level=bowLevelAt(p.age);unlockHitAudio();return}if(!combat.held)return;unlockHitAudio();combat.bowReleaseLevel=bowLevelAt(combat.holdAge);combat.held=false;combat.releaseRequested=true}
-function launchVisual(){if(combat.phase==='release')return;const flight=legacy.arrow.clone(true);flight.visible=true;flight.position.copy(combat.aimStart);flight.quaternion.setFromUnitVectors(new T.Vector3(0,0,-1),combat.aimDirection);scene.add(flight);const level=combat.bowReleaseLevel??bowLevelAt(combat.holdAge);const f={mesh:flight,direction:combat.aimDirection.clone(),age:0,travel:0,origin:combat.aimStart.clone(),power:1,level,level3:level===3};if(f.level3){f.coil=decorateArrow3(flight);arrow3Stats.shots++;arrow3Follow=f}combat.flights.push(f);combat.shots++;combat.cameraHoldRemaining=1;legacy.arrow.visible=false;arrowTipGlow.visible=false;hideBowSolar();changePhase('release');combat.autoTurn=null;startSinglePose('Archery_Shot_3',true,.20)}
-function finishCombat(){cancelCombat(combat.phase==='release');startSinglePose('Idle',false,.18)}
+function launchVisual(){if(combat.phase==='release')return;const flight=legacy.arrow.clone(true);flight.visible=true;flight.position.copy(combat.aimStart);flight.quaternion.setFromUnitVectors(new T.Vector3(0,0,-1),combat.aimDirection);scene.add(flight);const level=combat.bowReleaseLevel??bowLevelAt(combat.holdAge);const f={mesh:flight,direction:combat.aimDirection.clone(),age:0,travel:0,origin:combat.aimStart.clone(),power:1,level,level3:level===3};if(f.level3){f.coil=decorateArrow3(flight);arrow3Stats.shots++;arrow3Follow=f}combat.flights.push(f);combat.shots++;combat.cameraHoldRemaining=1;legacy.arrow.visible=false;arrowTipGlow.visible=false;hideBowSolar();changePhase('release');startSinglePose('Archery_Shot_3',true,.20)}
+function finishCombat(){const released=combat.phase==='release',cameraTurn=released?combat.autoTurn:null;cancelCombat(released);if(cameraTurn)combat.autoTurn=cameraTurn;startSinglePose('Idle',false,.18)}
 function finishComboBeat(){
  const stage=combat.comboStage,link={kind:combat.comboKind,stage:stage+1,remaining:swordChainWindow,heading:combat.comboHeading,slashes:swordFX.slashes,hits:swordFX.sweepHits};
  const input=movementInput();finishCombat();
@@ -1325,8 +1325,10 @@ function combatTick(dt,elapsed){
  if(combat.guardCarry>0&&combat.phase==='idle')combat.guardCarry=Math.max(0,combat.guardCarry-elapsed);
  if(comboLink){const input=movementInput();comboLink.remaining-=elapsed;if(comboLink.remaining<=0||Math.hypot(input.x,input.z)>dead||combat.phase!=='idle')comboLink=null;}
  const aiming=combat.held&&(combat.phase==='draw'||combat.phase==='hold');
- if(combat.autoTurn&&(combat.phase==='draw'||combat.phase==='hold')){const a=combat.autoTurn;a.age+=elapsed;const u=T.MathUtils.smoothstep(a.age,0,turnDuration);wyaw=a.from+a.delta*u;if(u>=1)combat.autoTurn=null}
- if(combat.locked&&aiming&&!combat.autoTurn){const enemyYaw=Math.atan2(walkPos.x-enemyAimPoint.x,walkPos.z-enemyAimPoint.z),delta=angleDelta(enemyYaw,wyaw);wyaw+=T.MathUtils.clamp(delta,-elapsed*11,elapsed*11);if(combat.headPlan){combat.headPlan.yaw+=angleDelta(wyaw+Math.PI,combat.headPlan.yaw)*Math.min(1,elapsed*18);combat.headPlan.manual=false}}
+ // Camera retains the original 1.05-second orbit; its clock is independent
+ // of the fast character turn and continues smoothly after a quick release.
+ if(combat.autoTurn){const a=combat.autoTurn;a.age+=elapsed;const u=T.MathUtils.smoothstep(a.age,0,bowCameraTurnDuration);wyaw=a.from+a.delta*u;if(u>=1)combat.autoTurn=null}
+ if(combat.locked&&aiming&&!combat.bodyTurn){const enemyYaw=Math.atan2(walkPos.x-enemyAimPoint.x,walkPos.z-enemyAimPoint.z),delta=angleDelta(enemyYaw,wyaw);if(!combat.autoTurn)wyaw+=T.MathUtils.clamp(delta,-elapsed*2.1,elapsed*2.1);if(combat.headPlan){combat.headPlan.yaw+=angleDelta(enemyYaw+Math.PI,combat.headPlan.yaw)*Math.min(1,elapsed*18);combat.headPlan.manual=false}}
  combat.age+=elapsed;
  if(combat.phase==='stompRecoil')advanceHeroStompRecoil(dt);
  if(combat.phase==='swordCharge'){
@@ -1348,7 +1350,7 @@ function combatTick(dt,elapsed){
  const turning=combat.phase==='draw'||combat.phase==='hold';
  if(turning&&combat.bodyTurn){const a=combat.bodyTurn;a.age+=elapsed;const u=T.MathUtils.smoothstep(a.age,0,turnDuration);face=a.from+a.delta*u;combat.lookWeight=u;if(combat.headPlan){const h=combat.headPlan;h.yaw=h.fromYaw+h.delta*u;h.pitch=T.MathUtils.lerp(h.fromPitch,h.toPitch,u)}if(u>=1)combat.bodyTurn=null}
  else if(turning)combat.lookWeight=1;
- if(combat.phase==='draw'&&combat.age>=.24&&!combat.bodyTurn&&!combat.autoTurn&&!combat.bowTransfer)combat.frontReady=true;
+ if(combat.phase==='draw'&&combat.age>=.24&&!combat.bodyTurn&&!combat.bowTransfer)combat.frontReady=true;
 
  const slow=aiming&&combat.holdAge>=.22;
  const target=slow?.15:1;combat.slow+=(target-combat.slow)*(1-Math.exp(-elapsed*(slow?6.5:15.5)));
@@ -1364,7 +1366,7 @@ function combatTick(dt,elapsed){
  focusFX.style.opacity=(combat.focus*.92).toFixed(3);focusFX.style.setProperty('--focus-blur',(1+3.5*combat.focus)+'vmin');
  reticle.hidden=!((combat.phase==='hold'||combat.phase==='draw')&&combat.frontReady);
  if(combat.phase==='draw'||combat.phase==='hold'){
-   if(!combat.bodyTurn){const desired=wyaw+Math.PI-1.648;const d=angleDelta(desired,face);face+=combat.locked?T.MathUtils.clamp(d,-elapsed*12,elapsed*12):T.MathUtils.clamp(d*(1-Math.exp(-dt*4.6)),-dt*2.7,dt*2.7);} 
+   if(!combat.bodyTurn){const aimYaw=combat.locked?Math.atan2(walkPos.x-enemyAimPoint.x,walkPos.z-enemyAimPoint.z):wyaw;const desired=aimYaw+Math.PI-1.648;const d=angleDelta(desired,face);face+=combat.locked?T.MathUtils.clamp(d,-elapsed*12,elapsed*12):T.MathUtils.clamp(d*(1-Math.exp(-dt*4.6)),-dt*2.7,dt*2.7);} 
  }
  if(combat.phase==='combo'&&groundComboRoot){
    const profile=activeCombo(),ends=profile.ends,root=profile.root;
@@ -1402,7 +1404,7 @@ function afterPose(){
   else if(phase==='jump'||phase==='vault'){if(combat.traversal){walkPos.copy(combat.traversal.end);combat.traversal=null}combat.vaultCooldown=.55;changePhase('idle');startSinglePose('Idle',false,.20)}
   else{shot=false;shotName='';switchAnim('Idle')}
  }
- if(combat.phase==='draw'&&current==='Bow_Front_DrawHold'&&actions.get(current).time>=frontDrawLength&&!combat.bodyTurn&&!combat.autoTurn&&!combat.bowTransfer){actions.get(current).setEffectiveTimeScale(1);changePhase('hold');combat.frontReady=true;}
+ if(combat.phase==='draw'&&current==='Bow_Front_DrawHold'&&actions.get(current).time>=frontDrawLength&&!combat.bodyTurn&&!combat.bowTransfer){actions.get(current).setEffectiveTimeScale(1);changePhase('hold');combat.frontReady=true;}
  if(combat.phase==='hold'&&combat.releaseRequested&&combat.frontReady&&legacy.arrow.visible&&!poseTransition)launchVisual();
  if(!reticle.hidden){const distance=combat.locked?combat.aimStart.distanceTo(enemyAimPoint):12;const point=combat.aimStart.clone().addScaledVector(combat.aimDirection,distance).project(cam);reticle.style.left=((point.x*.5+.5)*100)+'%';reticle.style.top=((.5-point.y*.5)*100)+'%'}
 }
@@ -1427,7 +1429,7 @@ function pollGamepad(dt){let p;try{p=Array.from(navigator.getGamepads?.()||[]).f
  const a=p.axes||[],ax=Number.isFinite(a[0])?a[0]:0,az=Number.isFinite(a[1])?-a[1]:0,mag=Math.max(1,Math.hypot(ax,az));padInput.x=ax/mag;padInput.z=az/mag;
  if(!padInput.armed){if(now.every(x=>!x))padInput.armed=true;padInput.prev=now;return}
  const rising=i=>now[i]&&!padInput.prev[i],falling=i=>!now[i]&&padInput.prev[i];
- const rx=Math.abs(a[2]||0)>.14?a[2]:0,ry=Math.abs(a[3]||0)>.14?a[3]:0;if((rx||ry)&&cameraPointers.size===0&&mode==='hero'){if(combat.phase==='draw'||combat.phase==='hold'){combat.autoTurn=null;combat.bodyTurn=null;combat.locked=false;if(combat.headPlan)combat.headPlan.manual=true}wyaw-=rx*dt*2.4;wpitch=T.MathUtils.clamp(wpitch+ry*dt*1.55,-.5,.75)}
+ const rx=Math.abs(a[2]||0)>.14?a[2]:0,ry=Math.abs(a[3]||0)>.14?a[3]:0;if((rx||ry)&&cameraPointers.size===0&&mode==='hero'){combat.autoTurn=null;if(combat.phase==='draw'||combat.phase==='hold'){combat.bodyTurn=null;combat.locked=false;if(combat.headPlan)combat.headPlan.manual=true}wyaw-=rx*dt*2.4;wpitch=T.MathUtils.clamp(wpitch+ry*dt*1.55,-.5,.75)}
  if(arena.result){if(arenaResult.hidden){padInput.prev=now;return}if(rising(0))arenaRestart(arena.mode,arena.difficulty);else if(rising(3)&&arena.result==='defeat')arenaRestart('duel','easy');padInput.prev=now;return}
  if(rising(0))beginTraverse();if(rising(1))beginDodge('gamepad');if(falling(1))releaseDodgeHold('gamepad');if(rising(2))swordPressStart('gamepad');if(falling(2)&&swordPress?.id==='gamepad')swordPressEnd('gamepad',true);
  if(rising(3)&&(combat.phase==='idle'||(combat.phase==='dodge'&&combat.dodge&&!combat.dodge.parry))){selectedProp='bow';beginBow();padInput.bowOwned=combat.held||!!combat.rollBow?.held}if(falling(3)&&padInput.bowOwned){releaseBow();padInput.bowOwned=false}
@@ -1469,7 +1471,7 @@ function clearCameraPointers(){cameraPointers.clear();drag=null;pinch=null}
 r.domElement.addEventListener('pointerdown',e=>{e.preventDefault();r.domElement.setPointerCapture(e.pointerId);cameraPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(cameraPointers.size===1){drag={x:e.clientX,y:e.clientY,id:e.pointerId};pinch=null}else if(cameraPointers.size===2){drag=null;pinch={start:Math.max(8,pinchDistance()),zoom:zoomDistance,orbitDist:dist}}});
 r.domElement.addEventListener('pointermove',e=>{if(!cameraPointers.has(e.pointerId))return;e.preventDefault();cameraPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
 if(pinch&&cameraPointers.size>=2){const ratio=pinch.start/Math.max(8,pinchDistance());if(mode==='orbit')dist=T.MathUtils.clamp(pinch.orbitDist*ratio,28,560);else zoomDistance=T.MathUtils.clamp(pinch.zoom*ratio,.62,10);return}
-if(!drag||drag.id!==e.pointerId)return;let dx=e.clientX-drag.x,dy=e.clientY-drag.y;if((combat.phase==='draw'||combat.phase==='hold')&&Math.abs(dx)+Math.abs(dy)>1.5){combat.autoTurn=null;combat.bodyTurn=null;combat.locked=false;if(combat.headPlan)combat.headPlan.manual=true;}drag={x:e.clientX,y:e.clientY,id:e.pointerId};if(mode==='orbit'){yaw-=dx*.007;pitch=T.MathUtils.clamp(pitch+dy*.006,.12,1.45)}else{wyaw-=dx*.006;wpitch=T.MathUtils.clamp(wpitch+dy*.005,-.5,.75)}});
+if(!drag||drag.id!==e.pointerId)return;let dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>1.5)combat.autoTurn=null;if((combat.phase==='draw'||combat.phase==='hold')&&Math.abs(dx)+Math.abs(dy)>1.5){combat.bodyTurn=null;combat.locked=false;if(combat.headPlan)combat.headPlan.manual=true;}drag={x:e.clientX,y:e.clientY,id:e.pointerId};if(mode==='orbit'){yaw-=dx*.007;pitch=T.MathUtils.clamp(pitch+dy*.006,.12,1.45)}else{wyaw-=dx*.006;wpitch=T.MathUtils.clamp(wpitch+dy*.005,-.5,.75)}});
 for(let event of ['pointerup','pointercancel','lostpointercapture'])r.domElement.addEventListener(event,e=>{if(!cameraPointers.delete(e.pointerId))return;if(cameraPointers.size===1){const [id,p]=cameraPointers.entries().next().value;drag={id,...p};pinch=null}else if(cameraPointers.size===0){drag=null;pinch=null}else pinch={start:Math.max(8,pinchDistance()),zoom:zoomDistance,orbitDist:dist}});
 r.domElement.addEventListener('wheel',e=>{e.preventDefault();if(mode==='orbit')dist=T.MathUtils.clamp(dist+e.deltaY*.1,28,560);else zoomDistance=T.MathUtils.clamp(zoomDistance*Math.exp(e.deltaY*.0015),.62,10)},{passive:false});
 window.addEventListener('blur',clearCameraPointers);document.addEventListener('visibilitychange',()=>{if(document.hidden)clearCameraPointers()});
