@@ -48,6 +48,14 @@ function createVeerJumps(T,skeleton,idle,hipParentRest){
  }
  root.updateMatrixWorld(true);
  for(const [name,b] of Object.entries(bones))rest[name]=b.getWorldQuaternion(new T.Quaternion());
+ // Use the rig's neutral right leg instead of the turned-out idle stance.
+ // Narrow the stance and point the boot along the stride before pitching it.
+ for(const [joint,yaw,roll] of [['RightUpLeg',0,5],['RightLeg',0,3],['RightFoot',15,0]]){
+  const index=skeleton.bones.findIndex(b=>b.name===bones[joint].name);
+  const bind=skeleton.boneInverses[index].clone().invert();
+  const neutral=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().extractRotation(bind));
+  rest[joint].setFromEuler(new T.Euler(0,T.MathUtils.degToRad(yaw),T.MathUtils.degToRad(roll))).multiply(neutral);
+ }
  const origin=bones.Hips.position.clone(),rad=Math.PI/180;
  const feet=['LeftFoot','RightFoot','LeftToeBase','RightToeBase'];
  function clearance(){
